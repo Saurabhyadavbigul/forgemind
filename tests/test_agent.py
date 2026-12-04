@@ -69,6 +69,17 @@ def test_cache_hit_in_pipeline(engine):
     assert second.latency_ms["total"] < first.latency_ms["total"]
 
 
+def test_rewrite_runs_only_when_retrieval_is_not_confident(engine, monkeypatch):
+    from dataclasses import replace
+
+    monkeypatch.setattr(engine, "s", replace(engine.s, rewrite_below=0.0))      # never below 0
+    a = engine.ask("Pump seal is leaking water", use_cache=False)
+    assert "rewrite" not in a.latency_ms and a.rewritten_query is None
+    monkeypatch.setattr(engine, "s", replace(engine.s, rewrite_below=1.01))     # always below
+    b = engine.ask("motor too hot", use_cache=False)
+    assert "rewrite" in b.latency_ms and b.rewritten_query
+
+
 def test_cache_is_scoped_by_mode(engine):
     q = "Idler bearing seized on the conveyor"
     engine.ask(q, mode="hybrid_rerank")

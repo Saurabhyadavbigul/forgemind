@@ -8,8 +8,9 @@ Modes (used by the ablation study):
 """
 from __future__ import annotations
 
+import time
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Sequence
 
 from forgemind.retrieval.embeddings import Embedder
@@ -24,6 +25,7 @@ MODES = ("dense", "sparse", "hybrid", "hybrid_rerank")
 class RetrievalResult:
     items: list[Retrieved]
     confidence: float | None      # top rerank score in [0,1]; None when no reranker ran
+    timings: dict[str, float] = field(default_factory=dict)   # "retrieval" (search + fusion), "rerank" (ms)
 
 
 def rrf_fuse(rankings: Sequence[Sequence[int]], k: int = 60) -> list[tuple[int, float]]:
@@ -41,9 +43,12 @@ def rrf_fuse(rankings: Sequence[Sequence[int]], k: int = 60) -> list[tuple[int, 
 
 class Retriever:
     def __init__(self, kb: KnowledgeBase, embedder: Embedder, reranker: Reranker | None,
-                 candidates: int = 30, final_k: int = 5, rrf_k: int = 60, max_per_section: int = 2):
+                 candidates: int = 30, final_k: int = 5, rrf_k: int = 60, max_per_section: int = 2,
+                 rerank_candidates: int | None = None):
         self.kb, self.embedder, self.reranker = kb, embedder, reranker
         self.candidates, self.final_k, self.rrf_k = candidates, final_k, rrf_k
+        # only the top-N fused results go through the (slow) cross-encoder
+        self.rerank_candidates = rerank_candidates or candidates
         self.max_per_section = max_per_section
 
     def _diverse(self, ranked: list[tuple[int, float]], k: int) -> list[tuple[int, float]]:
@@ -65,11 +70,14 @@ class Retriever:
         return out
 
     def retrieve(self, queries: str | Sequence[str], mode: str = "hybrid_rerank",
-                 k: int | None = None) -> RetrievalResult:
+                 k: int | None = None, rerank_cache: dict[int, float] | None = None) -> RetrievalResult:
+        """`rerank_cache` (chunk index -> score) lets a second call with the same first
+        query skip pairs that were already scored, e.g. after a query rewrite."""
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
         queries = [queries] if isinstance(queries, str) else [q for q in queries if q]
         k = k or self.final_k
+        t0 = time.perf_counter()
         rankings: list[list[int]] = []
         dense_rank: dict[int, int] = {}
         sparse_rank: dict[int, int] = {}
@@ -90,14 +98,20 @@ class Retriever:
                     sparse_rank.setdefault(i, r)
 
         fused = rrf_fuse(rankings, self.rrf_k)[: self.candidates]
+        timings = {"retrieval": round((time.perf_counter() - t0) * 1000, 2)}
 
         def make(i: int, s: float) -> Retrieved:
             return Retrieved(self.kb.chunks[i], float(s), dense_rank.get(i), sparse_rank.get(i))
 
         if mode == "hybrid_rerank" and self.reranker is not None and fused:
-            ids = [i for i, _ in fused]
-            scores = self.reranker.score(queries[0], [self.kb.chunks[i].text for i in ids])
-            ranked = self._diverse(sorted(zip(ids, scores), key=lambda x: x[1], reverse=True), k)
-            return RetrievalResult([make(i, s) for i, s in ranked], ranked[0][1] if ranked else 0.0)
+            t1 = time.perf_counter()
+            ids = [i for i, _ in fused[: self.rerank_candidates]]
+            cache = rerank_cache if rerank_cache is not None else {}
+            todo = [i for i in ids if i not in cache]
+            if todo:
+                cache.update(zip(todo, self.reranker.score(queries[0], [self.kb.chunks[i].text for i in todo])))
+            ranked = self._diverse(sorted(((i, cache[i]) for i in ids), key=lambda x: x[1], reverse=True), k)
+            timings["rerank"] = round((time.perf_counter() - t1) * 1000, 2)
+            return RetrievalResult([make(i, s) for i, s in ranked], ranked[0][1] if ranked else 0.0, timings)
 
-        return RetrievalResult([make(i, s) for i, s in self._diverse(fused, k)], None)
+        return RetrievalResult([make(i, s) for i, s in self._diverse(fused, k)], None, timings)

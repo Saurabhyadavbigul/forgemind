@@ -61,8 +61,17 @@ class ForgeMind:
                 log.info("No index found, building from %s", s.docs_dir)
             kb = KnowledgeBase.build(s.docs_dir, embedder, s)
             kb.save(s.index_dir)
-        retriever = Retriever(kb, embedder, build_reranker(s.reranker, s.rerank_model),
-                              s.top_k_candidates, s.top_k_final, s.rrf_k)
+        reranker = build_reranker(s.reranker, s.rerank_model, s.rerank_max_length)
+        retriever = Retriever(kb, embedder, reranker, s.top_k_candidates, s.top_k_final, s.rrf_k,
+                              rerank_candidates=s.rerank_candidates)
+
+        # warm-up: the first call into a torch model is much slower (lazy init, allocations),
+        # so pay it here instead of on the first user request
+        t = time.perf_counter()
+        embedder.embed_query("warm-up query")
+        if reranker is not None:
+            reranker.score("warm-up query", ["warm-up passage"])
+        log.info("Warm-up done in %.0f ms", (time.perf_counter() - t) * 1000)
         cache = SemanticCache(embedder.dim, s.cache_max_items, s.cache_threshold, s.cache_ttl_s) \
             if s.cache_enabled else None
         return cls(s, retriever, build_llm(s.llm_provider, s.llm_timeout_s), cache,
@@ -146,28 +155,40 @@ class ForgeMind:
         route: Route = route_query(query, has_image=image is not None or defect is not None)
         yield {"type": "route", "tier": route.tier, "reason": route.reason}
 
-        # 5. query rewrite (only when it is likely to help) --------------------
-        queries, rewritten = [query], None
+        # 5. retrieve with the original query ---------------------------------
+        rewritten = None
         usage_total = Usage(model=self.model_for(route.tier))
-        if self.s.query_rewrite and len(query.split()) <= 12 and defect is None:
+        scores: dict[int, float] = {}            # rerank scores, reused if we retrieve again
+        result = self.retriever.retrieve([query], mode=mode, rerank_cache=scores)
+        timings.update(result.timings)
+
+        # 6. adaptive query rewrite: only when retrieval is not confident ------
+        # (needs the rerank confidence, so it applies to hybrid_rerank mode only)
+        if (self.s.query_rewrite and defect is None and len(query.split()) <= 12
+                and result.confidence is not None and result.confidence < self.s.rewrite_below):
+            first_conf = result.confidence
             t = time.perf_counter()
             try:
                 rewritten, u = complete(self.llm, prompts.rewrite_messages(query), self.model_for("small"),
                                         max_tokens=60, temperature=0.0)
                 rewritten = rewritten.strip().splitlines()[0][:300] if rewritten.strip() else None
-                if rewritten and rewritten.lower() != query.lower():
-                    queries.append(rewritten)
                 usage_total.prompt_tokens += u.prompt_tokens
                 usage_total.completion_tokens += u.completion_tokens
                 usage_total.cost_usd += u.cost_usd
             except LLMError as exc:
                 log.warning("query rewrite skipped: %s", exc)
             lap("rewrite", t)
-
-        # 6. retrieve --------------------------------------------------------
-        t = time.perf_counter()
-        result = self.retriever.retrieve(queries, mode=mode)
-        lap("retrieval", t)
+            if rewritten and rewritten.lower() != query.lower():
+                second = self.retriever.retrieve([query, rewritten], mode=mode, rerank_cache=scores)
+                for name, value in second.timings.items():
+                    timings[name] = round(timings.get(name, 0.0) + value, 2)
+                if (second.confidence or 0.0) >= (result.confidence or 0.0):
+                    result = second
+            log.info("rewrite ran (confidence %.3f < %.2f, after: %.3f): %r -> %r",
+                     first_conf, self.s.rewrite_below, result.confidence or 0.0, query, rewritten)
+        else:
+            log.info("rewrite skipped (confidence %s)", None if result.confidence is None
+                     else round(result.confidence, 3))
         citations = [{"n": i, "chunk_id": r.chunk.chunk_id, "citation": r.chunk.citation(),
                       "score": round(r.score, 4), "text": r.chunk.text}
                      for i, r in enumerate(result.items, start=1)]

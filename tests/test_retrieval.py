@@ -85,6 +85,26 @@ def test_retriever_finds_right_section(engine):
     assert res.confidence is not None and res.confidence > 0.2
 
 
+def test_rerank_candidate_cap_and_score_reuse(engine):
+    r = engine.retriever
+    calls = []
+    real = r.reranker.score
+
+    def counting(q, passages):
+        calls.append(len(passages))
+        return real(q, passages)
+
+    old_n, r.reranker.score, r.rerank_candidates = r.rerank_candidates, counting, 4
+    try:
+        cache: dict[int, float] = {}
+        res = r.retrieve("pump seal leaking", rerank_cache=cache)
+        assert calls == [4] and "rerank" in res.timings and "retrieval" in res.timings
+        r.retrieve(["pump seal leaking"], rerank_cache=cache)          # same query: nothing re-scored
+        assert calls == [4]
+    finally:
+        r.reranker.score, r.rerank_candidates = real, old_n
+
+
 def test_diversity_cap(engine):
     res = engine.retriever.retrieve("belt slippage drive pulley take-up", mode="hybrid", k=5)
     keys = [(r.chunk.doc_id, r.chunk.section) for r in res.items]

@@ -63,12 +63,17 @@ class Settings:
     embed_model: str = field(default_factory=lambda: _env("FM_EMBED_MODEL", "BAAI/bge-small-en-v1.5"))
     reranker: str = field(default_factory=lambda: _env("FM_RERANKER", "auto"))
     rerank_model: str = field(default_factory=lambda: _env("FM_RERANK_MODEL", "BAAI/bge-reranker-base"))
+    # cross-encoder cost grows with pairs x tokens, so only the best fused results are reranked
+    rerank_candidates: int = field(default_factory=lambda: _env_int("FM_RERANK_CANDIDATES", 15))
+    rerank_max_length: int = field(default_factory=lambda: _env_int("FM_RERANK_MAX_LENGTH", 256))
 
     # Retrieval
     top_k_candidates: int = field(default_factory=lambda: _env_int("FM_TOP_K_CANDIDATES", 30))
     top_k_final: int = field(default_factory=lambda: _env_int("FM_TOP_K_FINAL", 5))
     rrf_k: int = field(default_factory=lambda: _env_int("FM_RRF_K", 60))
     query_rewrite: bool = field(default_factory=lambda: _env_bool("FM_QUERY_REWRITE", True))
+    # adaptive rewrite: only call the rewrite LLM when the first retrieval is not confident
+    rewrite_below: float = field(default_factory=lambda: _env_float("FM_REWRITE_BELOW", 0.5))
 
     # LLM ("offline" needs no key and is used for tests / demos without internet)
     llm_provider: str = field(default_factory=lambda: _env("FM_LLM_PROVIDER", "offline"))

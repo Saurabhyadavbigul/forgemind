@@ -96,6 +96,9 @@ with chat_tab:
             cols[1].metric("Latency", f"{lat.get('total', 0):.0f} ms")
             cols[2].metric("Tokens", ans.usage.prompt_tokens + ans.usage.completion_tokens)
             cols[3].metric("Cost", f"${ans.usage.cost_usd:.5f}")
+            stages = [f"{k.replace('_', ' ')} {v:.0f} ms" for k, v in lat.items() if k != "total"]
+            if stages:
+                st.caption(" · ".join(stages))
             if ans.citations:
                 with st.expander(f"Sources ({len(ans.citations)})"):
                     for c in ans.citations:

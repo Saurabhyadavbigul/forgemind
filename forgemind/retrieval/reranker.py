@@ -25,10 +25,11 @@ class Reranker(Protocol):
 
 
 class CrossEncoderReranker:
-    def __init__(self, model_name: str):
+    def __init__(self, model_name: str, max_length: int = 512):
         from sentence_transformers import CrossEncoder
 
-        self.model = CrossEncoder(model_name, device="cpu", max_length=512)
+        # max_length caps tokens per (query, passage) pair: cost is roughly linear in it
+        self.model = CrossEncoder(model_name, device="cpu", max_length=max_length)
         self.name = model_name
 
     def score(self, query: str, passages: Sequence[str]) -> list[float]:
@@ -64,12 +65,12 @@ class LexicalReranker:
         return out
 
 
-def build_reranker(kind: str, model_name: str) -> Reranker | None:
+def build_reranker(kind: str, model_name: str, max_length: int = 512) -> Reranker | None:
     if kind == "none":
         return None
     if kind in {"auto", "cross-encoder"}:
         try:
-            return CrossEncoderReranker(model_name)
+            return CrossEncoderReranker(model_name, max_length)
         except Exception as exc:
             if kind == "cross-encoder":
                 raise
