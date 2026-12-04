@@ -1,0 +1,227 @@
+"""ForgeMind orchestration.
+
+    input guardrail -> defect tool (if image) -> semantic cache -> router
+    -> query rewrite (short/vague queries only) -> hybrid retrieval + rerank
+    -> abstain if low confidence -> LLM answer (streamed) -> citation check
+    -> cache + metrics
+
+`stream()` yields events so the API and UI can show tokens as they arrive
+(time-to-first-token matters more to users than total latency).
+`ask()` consumes the stream and returns one `Answer`.
+"""
+from __future__ import annotations
+
+import copy
+import logging
+import time
+from typing import Any, Iterator
+
+from forgemind.agent.cache import SemanticCache
+from forgemind.agent.defect_tool import DefectDetector, DefectResult, defect_query
+from forgemind.agent.guardrails import ABSTAIN_TEXT, check_input, validate_citations
+from forgemind.agent.router import Route, route_query
+from forgemind.config import Settings, get_settings
+from forgemind.llm import prompts
+from forgemind.llm.client import LLM, LLMError, OfflineLLM, build_llm, complete
+from forgemind.observability.tracker import Tracker
+from forgemind.retrieval.embeddings import build_embedder
+from forgemind.retrieval.knowledge_base import KnowledgeBase
+from forgemind.retrieval.reranker import build_reranker
+from forgemind.retrieval.retriever import Retriever
+from forgemind.schemas import Answer, Usage
+
+log = logging.getLogger(__name__)
+Event = dict[str, Any]
+
+
+class ForgeMind:
+    def __init__(self, settings: Settings, retriever: Retriever, llm: LLM, cache: SemanticCache | None,
+                 detector: DefectDetector | None, tracker: Tracker | None):
+        self.s = settings
+        self.retriever = retriever
+        self.embedder = retriever.embedder
+        self.llm = llm
+        self.cache = cache
+        self.detector = detector
+        self.tracker = tracker
+
+    # ------------------------------------------------------------------ factory
+    @classmethod
+    def from_settings(cls, settings: Settings | None = None, track: bool = True) -> "ForgeMind":
+        s = settings or get_settings()
+        embedder = build_embedder(s.embedder, s.embed_model)
+        if KnowledgeBase.exists(s.index_dir):
+            kb = KnowledgeBase.load(s.index_dir, expected_embedder=embedder.name)
+        else:
+            log.info("No index found, building from %s", s.docs_dir)
+            kb = KnowledgeBase.build(s.docs_dir, embedder, s)
+            kb.save(s.index_dir)
+        retriever = Retriever(kb, embedder, build_reranker(s.reranker, s.rerank_model),
+                              s.top_k_candidates, s.top_k_final, s.rrf_k)
+        cache = SemanticCache(embedder.dim, s.cache_max_items, s.cache_threshold, s.cache_ttl_s) \
+            if s.cache_enabled else None
+        return cls(s, retriever, build_llm(s.llm_provider, s.llm_timeout_s), cache,
+                   DefectDetector(s.defect_model_path), Tracker(s.metrics_db) if track else None)
+
+    def model_for(self, tier: str) -> str:
+        if isinstance(self.llm, OfflineLLM):
+            return OfflineLLM.MODEL
+        return self.s.small_model if tier == "small" else self.s.large_model
+
+    # ------------------------------------------------------------------ public API
+    def ask(self, query: str, **kw) -> Answer:
+        answer = None
+        for ev in self.stream(query, **kw):
+            if ev["type"] == "done":
+                answer = ev["answer"]
+        assert answer is not None
+        return answer
+
+    def stream(self, query: str, image: bytes | None = None, defect_label: str | None = None,
+               mode: str = "hybrid_rerank", use_cache: bool = True) -> Iterator[Event]:
+        t0 = time.perf_counter()
+        timings: dict[str, float] = {}
+
+        def lap(name: str, start: float) -> float:
+            now = time.perf_counter()
+            timings[name] = round((now - start) * 1000, 2)
+            return now
+
+        query = (query or "").strip()
+
+        # 1. defect tool ------------------------------------------------------
+        defect: DefectResult | None = None
+        if image is not None and self.detector is not None:
+            t = time.perf_counter()
+            defect = self.detector.predict(image)
+            lap("defect_model", t)
+        if defect is None and defect_label:
+            defect = DefectResult(defect_label, 1.0, source="manual")
+        if defect and not query:
+            query = defect_query(defect.label)
+        elif defect:
+            query = f"{query} (surface defect: {defect.label.replace('_', ' ')})"
+        defect_dict = defect.to_dict() if defect else None
+        if defect_dict:
+            yield {"type": "defect", "defect": defect_dict}
+
+        # 2. input guardrail -------------------------------------------------
+        check = check_input(query)
+        if not check.ok:
+            yield from self._finish(Answer(query=query, text=f"Request blocked: {check.reason}.",
+                                           route="blocked", defect=defect_dict), t0, timings, None)
+            return
+
+        # 3. semantic cache --------------------------------------------------
+        t = time.perf_counter()
+        qvec = self.embedder.embed_query(query)
+        if use_cache and self.cache is not None:
+            hit = self.cache.get(query, qvec)
+            lap("cache_lookup", t)
+            if hit:
+                ans = copy.deepcopy(hit.value)
+                ans.query, ans.cache_hit, ans.route = query, True, "cache"
+                ans.usage = Usage(model="cache")
+                yield {"type": "token", "text": ans.text}
+                yield from self._finish(ans, t0, timings, None)
+                return
+
+        # 4. route -----------------------------------------------------------
+        route: Route = route_query(query, has_image=image is not None)
+        yield {"type": "route", "tier": route.tier, "reason": route.reason}
+
+        # 5. query rewrite (only when it is likely to help) --------------------
+        queries, rewritten = [query], None
+        usage_total = Usage(model=self.model_for(route.tier))
+        if self.s.query_rewrite and len(query.split()) <= 12 and defect is None:
+            t = time.perf_counter()
+            try:
+                rewritten, u = complete(self.llm, prompts.rewrite_messages(query), self.model_for("small"),
+                                        max_tokens=60, temperature=0.0)
+                rewritten = rewritten.strip().splitlines()[0][:300] if rewritten.strip() else None
+                if rewritten and rewritten.lower() != query.lower():
+                    queries.append(rewritten)
+                usage_total.prompt_tokens += u.prompt_tokens
+                usage_total.completion_tokens += u.completion_tokens
+                usage_total.cost_usd += u.cost_usd
+            except LLMError as exc:
+                log.warning("query rewrite skipped: %s", exc)
+            lap("rewrite", t)
+
+        # 6. retrieve --------------------------------------------------------
+        t = time.perf_counter()
+        result = self.retriever.retrieve(queries, mode=mode)
+        lap("retrieval", t)
+        citations = [{"n": i, "chunk_id": r.chunk.chunk_id, "citation": r.chunk.citation(),
+                      "score": round(r.score, 4), "text": r.chunk.text}
+                     for i, r in enumerate(result.items, start=1)]
+        yield {"type": "sources", "citations": citations, "confidence": result.confidence}
+
+        # 7. abstain when the manuals do not cover the question ---------------
+        if result.confidence is not None and result.confidence < self.s.min_relevance:
+            ans = Answer(query=query, text=ABSTAIN_TEXT, route="abstain", defect=defect_dict,
+                         rewritten_query=rewritten, usage=usage_total)
+            yield {"type": "token", "text": ABSTAIN_TEXT}
+            yield from self._finish(ans, t0, timings, result.confidence)
+            return
+
+        # 8. generate (stream), falling back to the small model, then to sources only
+        t = time.perf_counter()
+        messages = prompts.answer_messages(query, result.items, defect.label if defect else None)
+        parts: list[str] = []
+        tiers = [route.tier] + (["small"] if route.tier == "large" else [])
+        gen_usage, first_token_at = None, None
+        for tier in tiers:
+            try:
+                for ev in self.llm.stream(messages, self.model_for(tier), self.s.max_answer_tokens):
+                    if ev.usage:
+                        gen_usage = ev.usage
+                    else:
+                        if first_token_at is None:
+                            first_token_at = time.perf_counter()
+                        parts.append(ev.token)
+                        yield {"type": "token", "text": ev.token}
+                route = Route(tier, route.reason if tier == route.tier else "fallback after error")
+                break
+            except LLMError as exc:
+                log.error("generation failed on %s tier: %s", tier, exc)
+                if parts:          # partial answer already streamed: stop here
+                    break
+        if first_token_at:
+            timings["time_to_first_token"] = round((first_token_at - t0) * 1000, 2)
+        lap("generation", t)
+
+        if not parts:
+            text = "The language model is unavailable right now. Most relevant manual sections:\n" + \
+                   "\n".join(f"[{c['n']}] {c['citation']}" for c in citations)
+            yield {"type": "token", "text": text}
+            parts = [text]
+
+        if gen_usage:
+            usage_total.model = gen_usage.model
+            usage_total.prompt_tokens += gen_usage.prompt_tokens
+            usage_total.completion_tokens += gen_usage.completion_tokens
+            usage_total.cost_usd += gen_usage.cost_usd
+
+        # 9. citation check --------------------------------------------------
+        text, cited, grounded = validate_citations("".join(parts), len(result.items))
+        if text.strip().startswith(ABSTAIN_TEXT[:30]):
+            route = Route("abstain", "model found no answer in context")
+        used = [c for c in citations if c["n"] in cited]
+        ans = Answer(query=query, text=text, citations=used or citations, route=route.tier,
+                     defect=defect_dict, usage=usage_total, rewritten_query=rewritten)
+        if not grounded:
+            ans.text += "\n\n(Warning: this answer has no citation; verify against the manuals.)"
+
+        # 10. cache only good, grounded answers -----------------------------
+        if use_cache and self.cache is not None and grounded and ans.route != "abstain":
+            self.cache.put(query, qvec, ans)
+
+        yield from self._finish(ans, t0, timings, result.confidence)
+
+    # ------------------------------------------------------------------ helpers
+    def _finish(self, ans: Answer, t0: float, timings: dict, confidence: float | None) -> Iterator[Event]:
+        timings["total"] = round((time.perf_counter() - t0) * 1000, 2)
+        ans.latency_ms = timings
+        request_id = self.tracker.log(ans, confidence) if self.tracker else None
+        yield {"type": "done", "answer": ans, "request_id": request_id, "confidence": confidence}
