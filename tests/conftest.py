@@ -10,8 +10,13 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-# Tests always run fully offline and deterministic.
-os.environ.update({"FM_EMBEDDER": "hashing", "FM_RERANKER": "lexical", "FM_LLM_PROVIDER": "offline"})
+# Tests always run fully offline and deterministic, independent of the user's
+# .env (FM_SKIP_DOTENV) and of any FM_* variables in the shell (cleared here),
+# e.g. FM_DEFECT_LABELS, FM_MIN_RELEVANCE or FM_CACHE_THRESHOLD.
+for _key in [k for k in os.environ if k.startswith("FM_")]:
+    del os.environ[_key]
+os.environ.update({"FM_SKIP_DOTENV": "1", "FM_EMBEDDER": "hashing", "FM_RERANKER": "lexical",
+                   "FM_LLM_PROVIDER": "offline"})
 
 from forgemind.config import get_settings  # noqa: E402
 

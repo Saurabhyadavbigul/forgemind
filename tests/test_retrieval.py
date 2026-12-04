@@ -20,6 +20,19 @@ def test_chunker_respects_size_overlap_and_sections():
     assert len({c.chunk_id for c in chunks}) == len(chunks)
 
 
+def test_doc_id_is_relative_path_and_csv_cites_rows(tmp_path):
+    from forgemind.ingest.loaders import load_any
+
+    for sub in ("a", "b"):
+        (tmp_path / sub).mkdir()
+        (tmp_path / sub / "guide.md").write_text("# Guide\n\n## Pumps\n\nCheck the seal.", encoding="utf-8")
+    (tmp_path / "logs.csv").write_text("equipment,symptom\nPump,leak\n", encoding="utf-8")
+    ids = {s.doc_id for p in sorted(tmp_path.rglob("*.*")) for s in load_any(p, tmp_path)}
+    assert ids == {"a/guide.md", "b/guide.md", "logs.csv"}
+    chunks = list(chunk_sections(load_any(tmp_path / "logs.csv", tmp_path), 50, 5))
+    assert ", row 1" in chunks[0].citation()
+
+
 def test_chunker_drops_exact_duplicates():
     secs = [Section("a.md", "A", "x", 1, "identical paragraph of text here"),
             Section("a.md", "A", "x", 1, "identical paragraph of text here")]

@@ -20,6 +20,9 @@ def test_cache_exact_semantic_and_miss():
     hit = c.get("different words", _unit([1, 0.1, 0]))
     assert hit and not hit.exact and hit.value == "A"
     assert c.get("pump", _unit([0, 1, 0])) is None
+    c.put("scoped", _unit([0, 0, 1]), "S", scope="dense|")
+    assert c.get("scoped", _unit([0, 0, 1]), scope="hybrid_rerank|") is None
+    assert c.get("scoped", _unit([0, 0, 1]), scope="dense|").value == "S"
 
 
 def test_cache_lru_eviction_and_ttl():
@@ -66,6 +69,23 @@ def test_cache_hit_in_pipeline(engine):
     assert second.latency_ms["total"] < first.latency_ms["total"]
 
 
+def test_cache_is_scoped_by_mode(engine):
+    q = "Idler bearing seized on the conveyor"
+    engine.ask(q, mode="hybrid_rerank")
+    assert engine.ask(q, mode="hybrid_rerank").cache_hit
+    assert not engine.ask(q, mode="dense").cache_hit
+
+
+def test_manual_defect_routes_large_and_no_defect(engine, monkeypatch):
+    routes = [ev for ev in engine.stream("", defect_label="crazing", use_cache=False) if ev["type"] == "route"]
+    assert routes and routes[0]["tier"] == "large"
+
+    from forgemind.agent.defect_tool import DefectResult
+    monkeypatch.setattr(engine, "detector", type("D", (), {"predict": lambda self, b: DefectResult("no_defect", 0.9, 0.0)})())
+    a = engine.ask("", image=b"img", use_cache=False)
+    assert a.route == "no_defect" and "No surface defect" in a.text and a.defect["label"] == "no_defect"
+
+
 def test_api(engine, monkeypatch):
     from forgemind.api import main
 
@@ -78,4 +98,5 @@ def test_api(engine, monkeypatch):
         stream = client.post("/ask/stream", json={"query": "belt slippage"}).text
         assert '"type": "done"' in stream
         assert client.post("/ask", json={"query": "x", "mode": "bad"}).status_code == 422
+        assert client.post("/ask/stream", json={"query": "x", "mode": "bad"}).status_code == 422
         assert client.get("/metrics").json()["requests"] >= 1

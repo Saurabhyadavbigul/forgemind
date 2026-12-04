@@ -60,6 +60,43 @@ def test_auth_error_is_not_retried(monkeypatch):
     assert calls["n"] == 1
 
 
+def test_gpt_oss_request_settings(monkeypatch):
+    seen = {}
+
+    def handler(req):
+        seen.update(json.loads(req.content))
+        return httpx.Response(200, content=_sse(["ok"]))
+
+    complete(_client(monkeypatch, handler), [{"role": "user", "content": "hi"}], "openai/gpt-oss-20b", max_tokens=60)
+    assert seen["reasoning_effort"] == "low" and seen["max_tokens"] == 1024 and seen["include_reasoning"] is False
+
+    seen.clear()
+    complete(_client(monkeypatch, handler), [{"role": "user", "content": "hi"}], "llama-x", max_tokens=60)
+    assert "reasoning_effort" not in seen and "include_reasoning" not in seen and seen["max_tokens"] == 60
+
+
+def test_retry_after_header_is_honoured(monkeypatch):
+    calls, waits = {"n": 0}, []
+
+    def handler(req):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            return httpx.Response(503, headers={"Retry-After": "2"})
+        return httpx.Response(200, content=_sse(["ok"]))
+
+    monkeypatch.setattr("time.sleep", waits.append)
+    text, _ = complete(_client(monkeypatch, handler), [{"role": "user", "content": "hi"}], "m")
+    assert text == "ok" and waits == [2.0, 2.0]
+
+
+def test_bad_json_in_stream_becomes_llm_error(monkeypatch):
+    def handler(req):
+        return httpx.Response(200, content=b"data: {not json\n\n")
+
+    with pytest.raises(LLMError, match="invalid response"):
+        complete(_client(monkeypatch, handler), [{"role": "user", "content": "hi"}], "m")
+
+
 def test_missing_key_gives_clear_error(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     with pytest.raises(LLMError, match="GROQ_API_KEY"):

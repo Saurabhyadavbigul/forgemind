@@ -32,6 +32,7 @@ from forgemind.schemas import Answer, Usage
 
 log = logging.getLogger(__name__)
 Event = dict[str, Any]
+NO_DEFECT_TEXT = "No surface defect was detected in the uploaded image."
 
 
 class ForgeMind:
@@ -50,10 +51,14 @@ class ForgeMind:
     def from_settings(cls, settings: Settings | None = None, track: bool = True) -> "ForgeMind":
         s = settings or get_settings()
         embedder = build_embedder(s.embedder, s.embed_model)
-        if KnowledgeBase.exists(s.index_dir):
+        stale = KnowledgeBase.stale_reason(s.index_dir, s) if KnowledgeBase.exists(s.index_dir) else "no index"
+        if stale is None:
             kb = KnowledgeBase.load(s.index_dir, expected_embedder=embedder.name)
         else:
-            log.info("No index found, building from %s", s.docs_dir)
+            if stale != "no index":
+                log.warning("Index is out of date (%s); rebuilding from %s", stale, s.docs_dir)
+            else:
+                log.info("No index found, building from %s", s.docs_dir)
             kb = KnowledgeBase.build(s.docs_dir, embedder, s)
             kb.save(s.index_dir)
         retriever = Retriever(kb, embedder, build_reranker(s.reranker, s.rerank_model),
@@ -97,13 +102,22 @@ class ForgeMind:
             lap("defect_model", t)
         if defect is None and defect_label:
             defect = DefectResult(defect_label, 1.0, source="manual")
+        defect_dict = defect.to_dict() if defect else None
+        if defect_dict:
+            yield {"type": "defect", "defect": defect_dict}
+        if defect and defect.label == "no_defect":
+            # the model saw a clean surface: no defect SOP lookup
+            defect = None
+            if not query:
+                text = NO_DEFECT_TEXT
+                yield {"type": "token", "text": text}
+                yield from self._finish(Answer(query="(image)", text=text, route="no_defect",
+                                               defect=defect_dict), t0, timings, None)
+                return
         if defect and not query:
             query = defect_query(defect.label)
         elif defect:
             query = f"{query} (surface defect: {defect.label.replace('_', ' ')})"
-        defect_dict = defect.to_dict() if defect else None
-        if defect_dict:
-            yield {"type": "defect", "defect": defect_dict}
 
         # 2. input guardrail -------------------------------------------------
         check = check_input(query)
@@ -115,8 +129,9 @@ class ForgeMind:
         # 3. semantic cache --------------------------------------------------
         t = time.perf_counter()
         qvec = self.embedder.embed_query(query)
+        cache_scope = f"{mode}|{defect.label if defect else ''}"   # never mix modes / defects
         if use_cache and self.cache is not None:
-            hit = self.cache.get(query, qvec)
+            hit = self.cache.get(query, qvec, scope=cache_scope)
             lap("cache_lookup", t)
             if hit:
                 ans = copy.deepcopy(hit.value)
@@ -127,7 +142,8 @@ class ForgeMind:
                 return
 
         # 4. route -----------------------------------------------------------
-        route: Route = route_query(query, has_image=image is not None)
+        # an image or a manually picked defect both need the defect-aware (large) model
+        route: Route = route_query(query, has_image=image is not None or defect is not None)
         yield {"type": "route", "tier": route.tier, "reason": route.reason}
 
         # 5. query rewrite (only when it is likely to help) --------------------
@@ -158,6 +174,9 @@ class ForgeMind:
         yield {"type": "sources", "citations": citations, "confidence": result.confidence}
 
         # 7. abstain when the manuals do not cover the question ---------------
+        # Only the reranker gives a calibrated confidence, so abstaining happens in
+        # hybrid_rerank (production) mode. dense / sparse / hybrid are ablation
+        # baselines and intentionally have no abstain step (confidence is None).
         if result.confidence is not None and result.confidence < self.s.min_relevance:
             ans = Answer(query=query, text=ABSTAIN_TEXT, route="abstain", defect=defect_dict,
                          rewritten_query=rewritten, usage=usage_total)
@@ -215,7 +234,7 @@ class ForgeMind:
 
         # 10. cache only good, grounded answers -----------------------------
         if use_cache and self.cache is not None and grounded and ans.route != "abstain":
-            self.cache.put(query, qvec, ans)
+            self.cache.put(query, qvec, ans, scope=cache_scope)
 
         yield from self._finish(ans, t0, timings, result.confidence)
 

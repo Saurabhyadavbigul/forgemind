@@ -2,3 +2,4 @@
 # Real models (bge embeddings + cross-encoder reranker) and the ONNX defect model
 sentence-transformers>=3.0
 onnxruntime>=1.17
+onnx>=1.15                # only used by the defect-tool tests to build tiny models

@@ -8,14 +8,15 @@ from typing import Any
 @dataclass(slots=True)
 class Chunk:
     chunk_id: str          # stable id: "<doc_id>::<n>"
-    doc_id: str            # file name
+    doc_id: str            # path relative to the docs folder, e.g. "pumps/manual.pdf"
     title: str             # human-readable document title
     section: str           # nearest heading path, e.g. "Motors > Overheating"
-    page: int              # 1-based page (1 for non-paged sources)
+    page: int              # 1-based page (1 for non-paged sources, row number for CSV logs)
     text: str
 
     def citation(self) -> str:
-        return f"{self.title}, p.{self.page}" + (f" - {self.section}" if self.section else "")
+        loc = f"row {self.page}" if self.doc_id.lower().endswith(".csv") else f"p.{self.page}"
+        return f"{self.title}, {loc}" + (f" - {self.section}" if self.section else "")
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

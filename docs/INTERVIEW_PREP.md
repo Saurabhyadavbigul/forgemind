@@ -22,7 +22,7 @@ Three layers: the prompt allows only the given passages and requires a citation 
 Threshold is high (0.92), there is a TTL, and only grounded answers are cached. A wrong hit is worse than a miss, so the threshold is tuned on paraphrase pairs: highest hit rate with zero wrong hits. Image queries include the defect label in the key.
 
 **How does routing save cost?**
-A rule-based classifier sends short lookups to the 8B model and reasoning or image queries to the 70B model. It costs microseconds, unlike an LLM classifier. Report the small-model share and cost per 100 queries.
+A rule-based classifier sends short lookups to the small model (gpt-oss-20b) and reasoning, image or defect queries to the large model (gpt-oss-120b). It costs microseconds, unlike an LLM classifier. Report the small-model share and cost per 100 queries.
 
 **Time complexity of search?**
 Dense: one matrix-vector product O(N·d) plus `argpartition` O(N) for top-k. BM25: sparse CSR matrix, so a query only touches its terms' posting lists. Cache lookup is O(1) for exact matches and O(n·d) vectorised otherwise. RRF is linear in the list lengths.
@@ -34,7 +34,7 @@ Move vectors to Qdrant/FAISS with HNSW (sub-linear search), run the API with sev
 The golden set runs in GitHub Actions on every push; the build fails if Hit@5, MRR, faithfulness, citation rate or abstention accuracy fall below thresholds in `eval/thresholds.json`.
 
 **What was the hardest bug?**
-Use the real one. Example from building it: adding 200 similar maintenance log rows pushed the right manual sections out of the top 5 (Hit@5 fell to 0.81). A per-section diversity cap fixed it (back to 0.94).
+Use the real one. Example from building it: adding 200 similar maintenance log rows pushed the right manual sections out of the top 5 (Hit@5 fell to 0.81). A per-section diversity cap fixed it (back to 0.94). These two numbers were measured on the sample set with offline models; quote your own real-data numbers instead.
 
 **What would you do next?**
 Fine-tune the embedder on plant vocabulary, use thumbs-down feedback to grow the golden set, add Hindi queries, and add a parent-document step (retrieve small chunks, send the full section to the LLM).

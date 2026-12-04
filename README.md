@@ -28,7 +28,7 @@ query / image
 | Hybrid BM25 + dense with Reciprocal Rank Fusion | Manuals mix exact codes ("NPSH", "2x peak") that BM25 finds and paraphrases ("too hot") that embeddings find. RRF fuses by rank, so no score calibration is needed. |
 | Cross-encoder rerank on ~30 candidates only | Precise but expensive; running it on candidates instead of the corpus keeps it to tens of ms. |
 | Structure-aware chunking with contextual headers | Chunks never cross section boundaries; each chunk is prefixed with "title \| section" so short steps stay retrievable. |
-| Diversity cap (max 2 chunks per section) | Stops near-duplicate chunks (e.g. similar log rows) from filling the context window. Raised Hit@5 from 0.81 to 0.94 on the sample set. |
+| Diversity cap (max 2 chunks per section) | Stops near-duplicate chunks (e.g. similar log rows) from filling the context window. Raised Hit@5 from 0.81 to 0.94 (measured on the sample set with offline models, not on real data). |
 | BM25 as a sparse CSR matrix, dense search with `argpartition` | Query cost O(posting lists) and O(N) top-k instead of a full sort; no vector DB needed below ~10^5 chunks. |
 | Semantic cache with exact + cosine levels, TTL, LRU | Repeat questions skip retrieval and the LLM. High threshold (0.92) because a wrong hit is worse than a miss. |
 | Rule-based router | Costs microseconds; an LLM classifier would cost more than it saves. Decisions are logged for later training. |

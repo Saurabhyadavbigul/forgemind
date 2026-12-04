@@ -56,7 +56,7 @@ class DenseIndex:
 
     @classmethod
     def load(cls, path: Path) -> "DenseIndex":
-        return cls(np.load(path, mmap_mode="r"))
+        return cls(np.load(path))      # no mmap: a memory-mapped file stays locked on Windows
 
 
 class BM25Index:

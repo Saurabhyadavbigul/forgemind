@@ -62,10 +62,24 @@ class LLMError(RuntimeError):
     pass
 
 
+class _Retryable(Exception):
+    def __init__(self, msg: str, retry_after: float | None = None):
+        super().__init__(msg)
+        self.retry_after = retry_after
+
+
+def _retry_after(resp: httpx.Response) -> float | None:
+    try:
+        return max(0.0, float(resp.headers["retry-after"]))
+    except (KeyError, ValueError):
+        return None
+
+
 class OpenAICompatClient:
     RETRY_STATUS = {408, 409, 429, 500, 502, 503, 504}
+    MAX_RETRY_WAIT_S = 30.0
 
-    def __init__(self, provider: str, timeout_s: float = 30.0, max_retries: int = 2):
+    def __init__(self, provider: str, timeout_s: float = 30.0, max_retries: int = 4):
         if provider not in PROVIDERS:
             raise ValueError(f"Unknown provider {provider}; choose from {list(PROVIDERS)} or 'offline'")
         base_url, key_env = PROVIDERS[provider]
@@ -87,14 +101,20 @@ class OpenAICompatClient:
                 "temperature": temperature, "stream": True}
         if self.provider == "openai":
             body["stream_options"] = {"include_usage": True}
+        if "gpt-oss" in model:
+            # reasoning models spend tokens on hidden reasoning first; keep it short and hidden
+            body["reasoning_effort"] = "low"
+            body["max_tokens"] = max(max_tokens, 1024)
+            if self.provider == "groq":
+                body["include_reasoning"] = False
 
+        emitted = False
         for attempt in range(self.max_retries + 1):
-            emitted = False
             try:
                 with self.http.stream("POST", "/chat/completions", json=body) as resp:
                     if resp.status_code in self.RETRY_STATUS and attempt < self.max_retries:
                         resp.read()
-                        raise httpx.HTTPStatusError("retryable", request=resp.request, response=resp)
+                        raise _Retryable(f"HTTP {resp.status_code}", _retry_after(resp))
                     if resp.status_code >= 400:
                         resp.read()
                         raise LLMError(f"{self.provider} {resp.status_code}: {resp.text[:300]}")
@@ -116,13 +136,18 @@ class OpenAICompatClient:
                                 yield StreamEvent(token=tok)
                     yield StreamEvent(usage=self._usage(model, messages, "".join(text_parts), usage_raw))
                     return
-            except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError) as exc:
+            except LLMError:
+                raise
+            except (_Retryable, httpx.TimeoutException, httpx.TransportError) as exc:
                 # never retry after tokens were sent to the user: it would duplicate text
                 if emitted or attempt >= self.max_retries:
                     raise LLMError(f"{self.provider} request failed: {exc}") from exc
-                wait = 0.5 * 2 ** attempt
+                wait = getattr(exc, "retry_after", None)
+                wait = min(wait if wait is not None else 0.5 * 2 ** attempt, self.MAX_RETRY_WAIT_S)
                 log.warning("LLM call failed (%s), retrying in %.1fs", exc, wait)
                 time.sleep(wait)
+            except Exception as exc:  # bad JSON in the stream, unexpected payload, ...
+                raise LLMError(f"{self.provider} returned an invalid response: {exc!r}") from exc
 
     @staticmethod
     def _usage(model: str, messages: list[dict], text: str, raw: dict | None) -> Usage:

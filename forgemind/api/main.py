@@ -62,10 +62,14 @@ def health() -> dict:
             "defect_model": bool(fm.detector and fm.detector.available)}
 
 
+def _check_mode(mode: str) -> None:
+    if mode not in MODES:
+        raise HTTPException(422, f"mode must be one of {MODES}")
+
+
 @app.post("/ask")
 def ask(req: AskRequest) -> dict:
-    if req.mode not in MODES:
-        raise HTTPException(422, f"mode must be one of {MODES}")
+    _check_mode(req.mode)
     done = None
     for ev in _fm().stream(req.query, defect_label=req.defect_label, mode=req.mode, use_cache=req.use_cache):
         if ev["type"] == "done":
@@ -76,6 +80,8 @@ def ask(req: AskRequest) -> dict:
 @app.post("/ask/stream")
 def ask_stream(req: AskRequest) -> StreamingResponse:
     """Server-Sent Events: route, sources, token..., done."""
+    _check_mode(req.mode)      # validate before the 200 response starts streaming
+
     def gen():
         for ev in _fm().stream(req.query, defect_label=req.defect_label, mode=req.mode, use_cache=req.use_cache):
             yield f"data: {json.dumps(_serialise(ev), default=str)}\n\n"

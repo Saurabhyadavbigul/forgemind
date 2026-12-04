@@ -43,6 +43,7 @@ with st.sidebar:
     use_cache = st.toggle("Semantic cache", value=True)
     if st.button("Clear chat"):
         st.session_state.history = []
+        st.session_state.last = None
 
 chat_tab, dash_tab, eval_tab = st.tabs(["💬 Ask", "📊 Live metrics", "🧪 Evaluation"])
 
@@ -100,14 +101,27 @@ with chat_tab:
                     for c in ans.citations:
                         st.markdown(f"**[{c['n']}] {c['citation']}** · score {c['score']}")
                         st.caption(c["text"][:600])
-            rid = done.get("request_id")
-            if rid:
-                f1, f2, _ = st.columns([1, 1, 8])
-                if f1.button("👍", key=f"up{rid}"):
-                    fm.tracker.feedback(rid, True)
-                if f2.button("👎", key=f"down{rid}"):
-                    fm.tracker.feedback(rid, False)
         st.session_state.history.append({"q": q or "(image)", "a": ans.text})
+        # remember the last answer so the feedback buttons survive Streamlit's rerun on click
+        st.session_state.last = {"request_id": done.get("request_id"), "answer": ans.text, "feedback": None}
+
+    # feedback lives outside the "new question" block: clicking a button reruns the
+    # script with no new question, and the click must still be handled
+    last = st.session_state.get("last")
+    if last and last["request_id"] and fm.tracker is not None:
+        if last["feedback"] is None:
+            st.caption("Was this answer useful?")
+            f1, f2, _ = st.columns([1, 1, 8])
+            if f1.button("👍", key=f"up{last['request_id']}"):
+                fm.tracker.feedback(last["request_id"], True)
+                last["feedback"] = "up"
+                st.rerun()
+            if f2.button("👎", key=f"down{last['request_id']}"):
+                fm.tracker.feedback(last["request_id"], False)
+                last["feedback"] = "down"
+                st.rerun()
+        else:
+            st.caption("Thanks for the feedback " + ("👍" if last["feedback"] == "up" else "👎"))
 
 # ============================================================== dashboard
 with dash_tab:
@@ -128,18 +142,18 @@ with dash_tab:
             df["time"] = pd.to_datetime(df.ts, unit="s")
             c1, c2 = st.columns(2)
             c1.plotly_chart(px.line(df, x="time", y="total_ms", markers=True,
-                                    title="Latency per request (ms)"), use_container_width=True)
-            c2.plotly_chart(px.histogram(df, x="route", title="Requests by route"), use_container_width=True)
+                                    title="Latency per request (ms)"), width="stretch")
+            c2.plotly_chart(px.histogram(df, x="route", title="Requests by route"), width="stretch")
             stages = pd.DataFrame([json.loads(x) for x in df.stages]).drop(
                 columns=["total", "time_to_first_token"], errors="ignore")
             stage_avg = stages.mean().sort_values().rename_axis("stage").reset_index(name="ms")
             c3, c4 = st.columns(2)
             c3.plotly_chart(px.bar(stage_avg, x="ms", y="stage", orientation="h",
-                                   title="Average time per stage (ms)"), use_container_width=True)
+                                   title="Average time per stage (ms)"), width="stretch")
             c4.plotly_chart(px.line(df, x="time", y=df.cost_usd.cumsum(), title="Cumulative cost (USD)"),
-                            use_container_width=True)
+                            width="stretch")
             st.dataframe(df[["time", "query", "route", "model", "cache_hit", "total_ms", "cost_usd",
-                             "confidence", "feedback"]].iloc[::-1], use_container_width=True, hide_index=True)
+                             "confidence", "feedback"]].iloc[::-1], width="stretch", hide_index=True)
 
 # ============================================================== evaluation
 with eval_tab:
@@ -147,14 +161,14 @@ with eval_tab:
     if not report_path.exists():
         st.info("Run `python eval/run_eval.py` to generate the evaluation report.")
     else:
-        r = json.loads(report_path.read_text())
+        r = json.loads(report_path.read_text(encoding="utf-8"))
         st.caption(f"Run {r['run_at']} · {r['embedder']} · {r['reranker']} · {r['llm']}")
         st.subheader("Retrieval ablation")
         abl = pd.DataFrame(r["retrieval"])
-        st.dataframe(abl, use_container_width=True, hide_index=True)
+        st.dataframe(abl, width="stretch", hide_index=True)
         metric_col = [c for c in abl.columns if c.startswith("hit@")][0]
         st.plotly_chart(px.bar(abl, x="mode", y=[metric_col, "mrr"], barmode="group",
-                               title="Retrieval quality by mode"), use_container_width=True)
+                               title="Retrieval quality by mode"), width="stretch")
         if r.get("end_to_end"):
             st.subheader("End-to-end")
             st.json(r["end_to_end"])

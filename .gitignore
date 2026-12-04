@@ -8,3 +8,4 @@ data/raw/*
 !data/raw/.gitkeep
 models/*.onnx
 .pytest_cache/
+eval/reports/

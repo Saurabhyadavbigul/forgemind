@@ -15,9 +15,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def _load_dotenv(path: Path) -> None:
     """Minimal .env loader (avoids an extra dependency). Existing env vars win."""
-    if not path.exists():
+    if not path.exists() or _env_bool("FM_SKIP_DOTENV", False):
         return
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8-sig").splitlines():   # utf-8-sig: BOM safe
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
@@ -72,8 +72,8 @@ class Settings:
 
     # LLM ("offline" needs no key and is used for tests / demos without internet)
     llm_provider: str = field(default_factory=lambda: _env("FM_LLM_PROVIDER", "offline"))
-    small_model: str = field(default_factory=lambda: _env("FM_SMALL_MODEL", "llama-3.1-8b-instant"))
-    large_model: str = field(default_factory=lambda: _env("FM_LARGE_MODEL", "llama-3.3-70b-versatile"))
+    small_model: str = field(default_factory=lambda: _env("FM_SMALL_MODEL", "openai/gpt-oss-20b"))
+    large_model: str = field(default_factory=lambda: _env("FM_LARGE_MODEL", "openai/gpt-oss-120b"))
     llm_timeout_s: float = field(default_factory=lambda: _env_float("FM_LLM_TIMEOUT_S", 30.0))
     max_answer_tokens: int = field(default_factory=lambda: _env_int("FM_MAX_ANSWER_TOKENS", 600))
 

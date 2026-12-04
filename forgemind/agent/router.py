@@ -24,7 +24,7 @@ class Route:
 def route_query(query: str, has_image: bool = False) -> Route:
     words = len(query.split())
     if has_image:
-        return Route("large", "image query: defect context needs careful reasoning")
+        return Route("large", "image / defect query: defect context needs careful reasoning")
     if _COMPLEX.search(query):
         return Route("large", "reasoning keyword")
     if words > 30 or query.count("?") > 1:
