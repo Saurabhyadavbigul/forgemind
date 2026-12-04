@@ -1,0 +1,12 @@
+[project]
+name = "forgemind"
+version = "1.0.0"
+description = "AI maintenance copilot for steel plants: hybrid RAG + defect detection agent with evaluation, caching and cost tracking"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning"]
+
+[tool.ruff]
+line-length = 120

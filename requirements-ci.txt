@@ -1,0 +1,15 @@
+# Core dependencies (enough for offline mode, tests and CI)
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+httpx>=0.27
+pydantic>=2.6
+numpy>=1.26
+scipy>=1.11
+scikit-learn>=1.4
+pandas>=2.1
+pymupdf>=1.24
+pillow>=10.0
+streamlit>=1.36
+plotly>=5.20
+pytest>=8.0

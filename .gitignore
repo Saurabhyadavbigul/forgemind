@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.env
+.venv/
+data/index/
+data/metrics.sqlite*
+data/raw/*
+!data/raw/.gitkeep
+models/*.onnx
+.pytest_cache/

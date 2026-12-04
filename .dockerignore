@@ -1,0 +1,7 @@
+.env
+.venv
+__pycache__
+data/index
+data/metrics.sqlite*
+.pytest_cache
+eval/reports

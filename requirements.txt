@@ -1,0 +1,4 @@
+-r requirements-ci.txt
+# Real models (bge embeddings + cross-encoder reranker) and the ONNX defect model
+sentence-transformers>=3.0
+onnxruntime>=1.17
