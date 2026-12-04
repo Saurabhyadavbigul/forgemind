@@ -1,0 +1,7 @@
+{
+  "retrieval.hit@5": {"min": 0.85},
+  "retrieval.mrr": {"min": 0.75},
+  "end_to_end.abstention_accuracy": {"min": 0.9},
+  "end_to_end.citation_rate": {"min": 0.9},
+  "end_to_end.faithfulness": {"min": 0.7}
+}

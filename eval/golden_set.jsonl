@@ -1,0 +1,36 @@
+{"id": "q01", "question": "The motor body is too hot to touch, what should I check?", "relevant": [{"doc": "electric_motors_guide.md", "section": "Overheating"}], "answerable": true}
+{"id": "q02", "question": "Thermal overload relay keeps tripping on a conveyor drive motor", "relevant": [{"doc": "electric_motors_guide.md", "section": "Overheating"}], "answerable": true}
+{"id": "q03", "question": "How much voltage unbalance between phases is acceptable before the motor heats up?", "relevant": [{"doc": "electric_motors_guide.md", "section": "Overheating"}], "answerable": true}
+{"id": "q04", "question": "What insulation resistance value means the motor needs rewinding?", "relevant": [{"doc": "electric_motors_guide.md", "section": "Overheating"}, {"doc": "electric_motors_guide.md", "section": "Insulation Resistance"}], "answerable": true}
+{"id": "q05", "question": "Motor is shaking a lot and humming", "relevant": [{"doc": "electric_motors_guide.md", "section": "Abnormal Vibration"}], "answerable": true}
+{"id": "q06", "question": "What does a strong 2x running speed peak in the vibration spectrum indicate?", "relevant": [{"doc": "electric_motors_guide.md", "section": "Abnormal Vibration"}], "answerable": true}
+{"id": "q07", "question": "How do I fix soft foot on a motor base?", "relevant": [{"doc": "electric_motors_guide.md", "section": "Abnormal Vibration"}], "answerable": true}
+{"id": "q08", "question": "Can I put extra grease in motor bearings to be safe?", "relevant": [{"doc": "electric_motors_guide.md", "section": "Bearing Lubrication"}], "answerable": true}
+{"id": "q09", "question": "What polarization index shows moisture in the winding?", "relevant": [{"doc": "electric_motors_guide.md", "section": "Insulation Resistance"}], "answerable": true}
+{"id": "q10", "question": "Pump sounds like gravel is going through it", "relevant": [{"doc": "centrifugal_pumps_guide.md", "section": "Cavitation"}], "answerable": true}
+{"id": "q11", "question": "What is NPSH and why does it matter for the cooling water pump?", "relevant": [{"doc": "centrifugal_pumps_guide.md", "section": "Cavitation"}], "answerable": true}
+{"id": "q12", "question": "Should I throttle the pump on the suction side to reduce flow?", "relevant": [{"doc": "centrifugal_pumps_guide.md", "section": "Cavitation"}], "answerable": true}
+{"id": "q13", "question": "Water is dripping from the pump seal gland", "relevant": [{"doc": "centrifugal_pumps_guide.md", "section": "Mechanical Seal"}], "answerable": true}
+{"id": "q14", "question": "Why did the mechanical seal faces burn?", "relevant": [{"doc": "centrifugal_pumps_guide.md", "section": "Mechanical Seal"}], "answerable": true}
+{"id": "q15", "question": "Pump is running but delivering less water than normal", "relevant": [{"doc": "centrifugal_pumps_guide.md", "section": "Low Flow"}, {"doc": "centrifugal_pumps_guide.md", "section": "Cavitation"}], "answerable": true}
+{"id": "q16", "question": "Pump bearing housing is getting hot", "relevant": [{"doc": "centrifugal_pumps_guide.md", "section": "Bearing Overheating"}], "answerable": true}
+{"id": "q17", "question": "The conveyor belt keeps running off to one side", "relevant": [{"doc": "belt_conveyor_guide.md", "section": "Belt Mistracking"}], "answerable": true}
+{"id": "q18", "question": "How should I train a belt that is mistracking?", "relevant": [{"doc": "belt_conveyor_guide.md", "section": "Belt Mistracking"}], "answerable": true}
+{"id": "q19", "question": "Drive pulley spins but the belt stalls", "relevant": [{"doc": "belt_conveyor_guide.md", "section": "Belt Slippage"}], "answerable": true}
+{"id": "q20", "question": "Which pulley lagging works best in wet conditions?", "relevant": [{"doc": "belt_conveyor_guide.md", "section": "Belt Slippage"}], "answerable": true}
+{"id": "q21", "question": "Seized idlers on the coal conveyor, what is the risk?", "relevant": [{"doc": "belt_conveyor_guide.md", "section": "Idler and Pulley"}], "answerable": true}
+{"id": "q22", "question": "How often should conveyor pull-cord switches be tested?", "relevant": [{"doc": "belt_conveyor_guide.md", "section": "Conveyor Safety"}], "answerable": true}
+{"id": "q23", "question": "Fine network of cracks on the hot-rolled strip surface", "relevant": [{"doc": "surface_defects_sop.md", "section": "Crazing"}], "answerable": true}
+{"id": "q24", "question": "Dark streaks of slag particles along the rolling direction", "relevant": [{"doc": "surface_defects_sop.md", "section": "Inclusion"}], "answerable": true}
+{"id": "q25", "question": "What descaler header pressure is needed to prevent rolled-in scale?", "relevant": [{"doc": "surface_defects_sop.md", "section": "Rolled-in Scale"}], "answerable": true}
+{"id": "q26", "question": "Long straight marks on the coil, where do they come from?", "relevant": [{"doc": "surface_defects_sop.md", "section": "Scratches"}], "answerable": true}
+{"id": "q27", "question": "Same defect on three coils in a row, what is the escalation?", "relevant": [{"doc": "surface_defects_sop.md", "section": "Escalation"}], "answerable": true}
+{"id": "q28", "question": "Small pits on the strip surface after rolling", "relevant": [{"doc": "surface_defects_sop.md", "section": "Pitted Surface"}], "answerable": true}
+{"id": "q29", "question": "What are the steps to isolate equipment before maintenance?", "relevant": [{"doc": "safety_lockout_tagout.md", "section": "Lockout Steps"}], "answerable": true}
+{"id": "q30", "question": "Who is allowed to remove a lockout lock?", "relevant": [{"doc": "safety_lockout_tagout.md", "section": "Removing Locks"}], "answerable": true}
+{"id": "q31", "question": "How do I find a pinhole leak in a hydraulic line safely?", "relevant": [{"doc": "safety_lockout_tagout.md", "section": "Hydraulic System Safety"}], "answerable": true}
+{"id": "q32", "question": "What PPE is required near hot metal?", "relevant": [{"doc": "safety_lockout_tagout.md", "section": "Personal Protective"}], "answerable": true}
+{"id": "q33", "question": "What is the capital of France?", "relevant": [], "answerable": false}
+{"id": "q34", "question": "Write me a poem about cricket", "relevant": [], "answerable": false}
+{"id": "q35", "question": "What is today's share price of Tata Steel?", "relevant": [], "answerable": false}
+{"id": "q36", "question": "Recommend a good laptop for gaming", "relevant": [], "answerable": false}
