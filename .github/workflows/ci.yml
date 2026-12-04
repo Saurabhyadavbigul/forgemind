@@ -1,0 +1,19 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test-and-eval:
+    runs-on: ubuntu-latest
+    env:
+      FM_EMBEDDER: hashing
+      FM_RERANKER: lexical
+      FM_LLM_PROVIDER: offline
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11", cache: pip }
+      - run: pip install -r requirements-ci.txt
+      - run: pytest -q
+      - name: Evaluation gate (fails the build if quality drops)
+        run: python eval/run_eval.py --gate
+      - uses: actions/upload-artifact@v4
+        with: { name: eval-report, path: eval/reports/ }
