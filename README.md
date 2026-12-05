@@ -38,13 +38,15 @@ query / image
 
 ## Results
 
-Fill this table from `eval/reports/latest.md` after running with real models and data.
+Measured on 1527 chunks from public DOE and OSHA manuals with a 56-question golden set (46 answerable, 10 unanswerable including 6 near-domain traps), on a CPU-only laptop with Groq gpt-oss. Full details, the threshold calibration and known weaknesses are in [docs/RESULTS.md](docs/RESULTS.md).
 
 | Mode | Hit@5 | MRR | Faithfulness | p95 latency | Cost / 100 queries |
 |---|---|---|---|---|---|
-| Dense only (naive RAG) | | | | | |
-| Hybrid | | | | | |
-| Hybrid + rerank (ForgeMind) | | | | | |
+| Dense only (naive RAG) | 0.826 | 0.722 | – | ~0.04 s (retrieval) | – |
+| Hybrid | 0.848 | 0.697 | – | ~0.04 s (retrieval) | – |
+| Hybrid + rerank (ForgeMind) | 0.891 | 0.804 | 0.941 | 8.7 s (end to end) | $0.025 |
+
+Faithfulness and cost are measured end to end only for the production mode. Abstention accuracy is 0.929.
 
 ## Quick start
 
@@ -56,6 +58,7 @@ python scripts/build_index.py
 streamlit run ui/app.py                                  # UI at http://localhost:8501
 uvicorn forgemind.api.main:app --port 8000               # API docs at http://localhost:8000/docs
 python eval/run_eval.py                                  # evaluation + ablation report
+python eval/run_eval.py --golden eval/golden_real.jsonl --delay 3   # real-manual golden set (needs data/raw + Groq)
 pytest -q
 ```
 

@@ -44,6 +44,8 @@ def test_guardrails():
     text, cited, grounded = validate_citations("Clean fan [1]. Check current [2][7].", 3)
     assert cited == [1, 2] and "[7]" not in text and grounded
     assert not validate_citations("No sources here.", 3)[2]
+    text, cited, grounded = validate_citations("Fix it at 1%【1】【2†source】. Also [2, 3] and 【9】.", 3)
+    assert cited == [1, 2, 3] and grounded and text == "Fix it at 1%[1][2]. Also [2][3] and ."
 
 
 def test_router():

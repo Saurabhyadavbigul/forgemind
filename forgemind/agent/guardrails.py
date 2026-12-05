@@ -22,6 +22,15 @@ _INJECTION = re.compile(
     re.I,
 )
 _CITE = re.compile(r"\[(\d+)\]")
+# Other citation styles models emit, normalised to [n] before validation:
+# gpt-oss "【1】" / "【1†source】" and grouped "[1, 2]" / "[1,2,3]".
+_FULLWIDTH_CITE = re.compile(r"【\s*(\d+)[^】]*】")
+_GROUPED_CITE = re.compile(r"\[\s*(\d+(?:\s*,\s*\d+)+)\s*\]")
+
+
+def normalise_citations(answer: str) -> str:
+    answer = _FULLWIDTH_CITE.sub(r"[\1]", answer)
+    return _GROUPED_CITE.sub(lambda m: "".join(f"[{n.strip()}]" for n in m.group(1).split(",")), answer)
 
 
 @dataclass(slots=True)
@@ -52,6 +61,6 @@ def validate_citations(answer: str, n_passages: int) -> tuple[str, list[int], bo
             return m.group(0)
         return ""
 
-    cleaned = _CITE.sub(keep, answer)
+    cleaned = _CITE.sub(keep, normalise_citations(answer))
     grounded = bool(cited) or cleaned.strip().startswith(ABSTAIN_TEXT[:30])
     return cleaned, cited, grounded
