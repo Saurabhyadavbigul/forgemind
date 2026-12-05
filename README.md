@@ -59,6 +59,7 @@ streamlit run ui/app.py                                  # UI at http://localhos
 uvicorn forgemind.api.main:app --port 8000               # API docs at http://localhost:8000/docs
 python eval/run_eval.py                                  # evaluation + ablation report
 python eval/run_eval.py --golden eval/golden_real.jsonl --delay 3   # real-manual golden set (needs data/raw + Groq)
+#   free tier: add --skip-cache-eval --stop-on-quota, then rerun with --resume after the daily quota resets
 pytest -q
 ```
 

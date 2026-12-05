@@ -4,7 +4,7 @@ import json
 import httpx
 import pytest
 
-from forgemind.llm.client import LLMError, OpenAICompatClient, complete
+from forgemind.llm.client import LLMError, OpenAICompatClient, QuotaExceeded, complete
 
 
 def _sse(tokens, usage=None):
@@ -101,3 +101,16 @@ def test_missing_key_gives_clear_error(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     with pytest.raises(LLMError, match="GROQ_API_KEY"):
         OpenAICompatClient("groq")
+
+
+def test_daily_quota_429_is_not_retried(monkeypatch):
+    calls = {"n": 0}
+
+    def handler(req):
+        calls["n"] += 1
+        return httpx.Response(429, json={"error": {"message": "Rate limit reached on tokens per day (TPD): "
+                                                              "Limit 200000, Used 199592"}})
+
+    with pytest.raises(QuotaExceeded, match="daily quota"):
+        complete(_client(monkeypatch, handler), [{"role": "user", "content": "hi"}], "m")
+    assert calls["n"] == 1

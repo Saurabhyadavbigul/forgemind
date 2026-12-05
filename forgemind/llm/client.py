@@ -62,6 +62,17 @@ class LLMError(RuntimeError):
     pass
 
 
+class QuotaExceeded(LLMError):
+    """A daily quota (tokens or requests per day) is used up: retrying within minutes cannot help."""
+
+
+_DAILY_LIMIT = re.compile(r"per day|\(TPD\)|\(RPD\)", re.I)
+
+
+def is_daily_quota_error(text: str) -> bool:
+    return bool(_DAILY_LIMIT.search(text))
+
+
 class _Retryable(Exception):
     def __init__(self, msg: str, retry_after: float | None = None):
         super().__init__(msg)
@@ -112,6 +123,10 @@ class OpenAICompatClient:
         for attempt in range(self.max_retries + 1):
             try:
                 with self.http.stream("POST", "/chat/completions", json=body) as resp:
+                    if resp.status_code == 429:
+                        resp.read()
+                        if is_daily_quota_error(resp.text):
+                            raise QuotaExceeded(f"{self.provider} 429 daily quota: {resp.text[:300]}")
                     if resp.status_code in self.RETRY_STATUS and attempt < self.max_retries:
                         resp.read()
                         raise _Retryable(f"HTTP {resp.status_code}", _retry_after(resp))
