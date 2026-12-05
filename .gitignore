@@ -9,3 +9,5 @@ data/raw/*
 models/*.onnx
 .pytest_cache/
 eval/reports/
+docs/RESUME_ENTRY.md
+eval/final_test.txt
