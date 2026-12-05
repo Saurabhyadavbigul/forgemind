@@ -1,0 +1,187 @@
+{
+  "description": "Evidence for the numbers in README.md and docs/RESULTS.md. Metrics only, no answer text.",
+  "run_date": "2026-12-04",
+  "hardware": "Windows 11 laptop, CPU only (PyTorch CPU build, 4 of 8 threads); slow CPU, rerank latencies are pessimistic",
+  "corpus": {
+    "files": 6,
+    "pages": 377,
+    "chunks": 1527,
+    "documents": [
+      "doe_motors.pdf",
+      "doe_pumps.pdf",
+      "doe_compressed_air.pdf",
+      "osha_3120_lockout.pdf",
+      "surface_defects_sop.md",
+      "maintenance_logs.csv (synthetic)"
+    ],
+    "download": "scripts/download_manuals.py (DOE, SHA-256 verified); OSHA 3120 added by hand"
+  },
+  "golden_set": {
+    "file": "eval/golden_real.jsonl",
+    "questions": 56,
+    "answerable": 46,
+    "unanswerable": 10,
+    "near_domain_traps": 6,
+    "authorship": "written by an LLM assistant after reading the indexed chunks; labels and evidence strings verified with scripts/check_golden.py. Not a held-out human-written set."
+  },
+  "retrieval": {
+    "embedder": "BAAI/bge-small-en-v1.5",
+    "k": 5,
+    "rerank_candidates": 15,
+    "rerank_max_length": 256,
+    "minilm": {
+      "reranker": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+      "run_at": "2026-12-04 17:49",
+      "rows": [
+        {
+          "mode": "dense",
+          "hit@5": 0.826,
+          "mrr": 0.722,
+          "recall@5": 0.826,
+          "p50_ms": 39.24
+        },
+        {
+          "mode": "sparse",
+          "hit@5": 0.717,
+          "mrr": 0.589,
+          "recall@5": 0.717,
+          "p50_ms": 0.34
+        },
+        {
+          "mode": "hybrid",
+          "hit@5": 0.848,
+          "mrr": 0.697,
+          "recall@5": 0.848,
+          "p50_ms": 40.23
+        },
+        {
+          "mode": "hybrid_rerank",
+          "hit@5": 0.891,
+          "mrr": 0.804,
+          "recall@5": 0.88,
+          "p50_ms": 1695.81
+        },
+        {
+          "mode": "hybrid_rerank + rewrite",
+          "hit@5": 0.891,
+          "mrr": 0.804,
+          "recall@5": 0.88,
+          "p50_ms": 1949.2
+        }
+      ]
+    },
+    "bge_reranker_base": {
+      "reranker": "BAAI/bge-reranker-base",
+      "run_at": "2026-12-04 17:54",
+      "rows": [
+        {
+          "mode": "dense",
+          "hit@5": 0.826,
+          "mrr": 0.722,
+          "recall@5": 0.826,
+          "p50_ms": 39.96
+        },
+        {
+          "mode": "sparse",
+          "hit@5": 0.717,
+          "mrr": 0.589,
+          "recall@5": 0.717,
+          "p50_ms": 0.28
+        },
+        {
+          "mode": "hybrid",
+          "hit@5": 0.848,
+          "mrr": 0.697,
+          "recall@5": 0.848,
+          "p50_ms": 40.1
+        },
+        {
+          "mode": "hybrid_rerank",
+          "hit@5": 0.87,
+          "mrr": 0.778,
+          "recall@5": 0.87,
+          "p50_ms": 11516.09
+        },
+        {
+          "mode": "hybrid_rerank + rewrite",
+          "hit@5": 0.87,
+          "mrr": 0.778,
+          "recall@5": 0.87,
+          "p50_ms": 11557.69
+        }
+      ]
+    },
+    "diversity_cap_effect_on_real_set": {
+      "hybrid_rerank_hit@5_with_cap_2": 0.891,
+      "without_cap": 0.891
+    }
+  },
+  "abstain_threshold": {
+    "minilm": {
+      "chosen": 0.0025,
+      "in_sample_accuracy": 0.946,
+      "leave_one_out_accuracy": 0.893,
+      "bootstrap_threshold_5_95": [
+        0.0001,
+        0.0064
+      ],
+      "answerable_refused": "1/46 (o06)",
+      "unanswerable_answered": "2/10 (traps t06, t01)"
+    },
+    "bge_reranker_base": {
+      "chosen": 0.0251,
+      "in_sample_accuracy": 0.946,
+      "leave_one_out_accuracy": 0.929,
+      "answerable_refused": "3/46",
+      "unanswerable_answered": "0/10"
+    },
+    "note": "tuned and reported on the same 56 questions; leave-one-out is the more honest estimate"
+  },
+  "end_to_end": {
+    "run_at": "2026-12-04 21:57",
+    "llm": "groq: openai/gpt-oss-20b / openai/gpt-oss-120b",
+    "judge": "openai/gpt-oss-120b",
+    "delay_s": 2,
+    "metrics": {
+      "questions": 56,
+      "faithfulness": 0.941,
+      "abstention_accuracy": 0.929,
+      "citation_rate": 0.69,
+      "p50_ms": 2071.7,
+      "p95_ms": 8745.8,
+      "p50_time_to_first_token_ms": 2009.7,
+      "cost_usd_per_100_queries": 0.02498,
+      "small_model_share": 0.643
+    },
+    "llm_failures": {
+      "rewrite": 0,
+      "judge": 0,
+      "answer": 0
+    },
+    "notes": [
+      "citation_rate 0.69 is before the fix that normalises gpt-oss \u3010n\u3011 citations; not re-measured yet",
+      "p95 includes Groq free-tier 429 retries (62 retries, all recovered)",
+      "cost uses the placeholder list prices in forgemind/llm/pricing.py; actual spend on the free tier was $0",
+      "faithfulness is an unvalidated LLM judge (same model family as the generator)"
+    ]
+  },
+  "cache_replay": {
+    "metrics": {
+      "first_pass_avg_ms": 5623.4,
+      "repeat_pass_avg_ms": 1675.05,
+      "latency_reduction_pct": 70.2,
+      "cost_first_pass_usd": 0.013892,
+      "cost_repeat_pass_usd": 0.006052
+    },
+    "note": "the same 56 questions replayed; with exact-match caching (current default) a replay hits the same entries, so this result still applies"
+  },
+  "measured_latencies_ms": {
+    "query_embedding": 39.6,
+    "exact_cache_hit_total": 68.1,
+    "minilm_rerank_15_pairs_p50": [
+      1448,
+      1889
+    ],
+    "bge_rerank_p50": 11516
+  }
+}

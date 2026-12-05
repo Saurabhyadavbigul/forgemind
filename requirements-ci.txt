@@ -13,3 +13,5 @@ pillow>=10.0
 streamlit>=1.36
 plotly>=5.20
 pytest>=8.0
+onnxruntime>=1.17        # defect tool
+onnx>=1.15                # defect-tool tests build tiny models

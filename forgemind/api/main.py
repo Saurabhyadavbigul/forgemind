@@ -11,9 +11,11 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from forgemind.agent.defect_tool import open_image
 from forgemind.agent.pipeline import ForgeMind
 from forgemind.retrieval.retriever import MODES
 
@@ -57,8 +59,11 @@ def _serialise(ev: dict) -> dict:
 @app.get("/health")
 def health() -> dict:
     fm = _fm()
-    return {"status": "ok", "chunks": len(fm.retriever.kb.chunks), "embedder": fm.embedder.name,
-            "reranker": getattr(fm.retriever.reranker, "name", None), "llm": fm.llm.provider,
+    kb = fm.retriever.kb
+    return {"status": "ok", "chunks": len(kb.chunks), "docs_dir": kb.params.get("docs_dir"),
+            "skipped_documents": len(kb.skipped), "embedder": fm.embedder.name,
+            "reranker": getattr(fm.retriever.reranker, "name", None), "min_relevance": fm.min_relevance,
+            "llm": fm.llm.provider, "public_demo": fm.s.public_demo,
             "defect_model": bool(fm.detector and fm.detector.available)}
 
 
@@ -88,16 +93,25 @@ def ask_stream(req: AskRequest) -> StreamingResponse:
     return StreamingResponse(gen(), media_type="text/event-stream")
 
 
-@app.post("/ask/image")
-async def ask_image(file: UploadFile = File(...), query: str = Form(""), defect_label: str | None = Form(None)) -> dict:
-    data = await file.read()
-    if len(data) > MAX_IMAGE_BYTES:
-        raise HTTPException(413, "image larger than 5 MB")
+def _run_image(data: bytes, query: str, defect_label: str | None) -> dict:
     done = None
     for ev in _fm().stream(query, image=data, defect_label=defect_label):
         if ev["type"] == "done":
             done = _serialise(ev)
     return done
+
+
+@app.post("/ask/image")
+async def ask_image(file: UploadFile = File(...), query: str = Form(""), defect_label: str | None = Form(None)) -> dict:
+    data = await file.read(MAX_IMAGE_BYTES + 1)          # never read more than the limit into memory
+    if len(data) > MAX_IMAGE_BYTES:
+        raise HTTPException(413, "image larger than 5 MB")
+    try:
+        open_image(data)                                    # header check: type, emptiness, pixel count
+    except ValueError as exc:
+        raise HTTPException(400, f"not a usable image: {exc}") from exc
+    # the pipeline is blocking (model inference, LLM call): run it off the event loop
+    return await run_in_threadpool(_run_image, data, query, defect_label)
 
 
 @app.post("/feedback")

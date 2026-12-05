@@ -5,3 +5,5 @@ data/index
 data/metrics.sqlite*
 .pytest_cache
 eval/reports
+.git
+docs/AUDIT.md

@@ -1,0 +1,6 @@
+[server]
+# uploads are steel-surface photos; the defect model works on 200x200 images
+maxUploadSize = 5
+
+[browser]
+gatherUsageStats = false

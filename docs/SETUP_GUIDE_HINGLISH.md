@@ -42,7 +42,7 @@ Browser me `http://localhost:8501` khulega. Pucho: *"Conveyor motor is overheati
 ## Step 2: Tests aur evaluation (15 min)
 
 ```bash
-pytest -q                         # 39 tests pass hone chahiye
+pytest -q                         # 80 tests pass hone chahiye
 python eval/run_eval.py           # eval/reports/latest.md me report banegi
 ```
 
@@ -109,7 +109,7 @@ git push -u origin main
 | `forgemind/retrieval/indexes.py` | BM25 (sparse matrix) aur vector search |
 | `forgemind/retrieval/retriever.py` | Hybrid search + RRF + rerank + diversity cap |
 | `forgemind/agent/pipeline.py` | Poora flow yahi jodta hai |
-| `forgemind/agent/cache.py` | Semantic cache |
+| `forgemind/agent/cache.py` | Answer cache (exact match; similarity opt-in, safety checks ke saath) |
 | `forgemind/agent/router.py` | Small vs large model decide karta hai |
 | `forgemind/agent/guardrails.py` | Injection block, citation check |
 | `forgemind/agent/defect_tool.py` | Tumhara defect model chalata hai |

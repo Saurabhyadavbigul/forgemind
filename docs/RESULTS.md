@@ -4,7 +4,9 @@ Run date: 2026-12-04 (Groq runs on the evening of 2026-12-04, a quota check on 2
 
 **Hardware.** Windows 11 laptop, CPU only (PyTorch CPU build, 4 of 8 threads used). This CPU is slow: matrix multiplies run 2–6x slower than on a typical modern laptop, so every rerank latency below is pessimistic. The LLM runs on the Groq API free tier (`openai/gpt-oss-20b` for the small route, `openai/gpt-oss-120b` for the large route).
 
-**Models.** Embedder `BAAI/bge-small-en-v1.5`. Reranker `cross-encoder/ms-marco-MiniLM-L-6-v2`, with 15 candidates and max length 256.
+**Models.** Embedder `BAAI/bge-small-en-v1.5`. Reranker `cross-encoder/ms-marco-MiniLM-L-6-v2`, with 15 candidates and max length 256. These are now the defaults in `forgemind/config.py` and in the Docker image, so a fresh deploy runs this setup.
+
+**Evidence.** The metrics behind every number on this page (no answer text) are in [`eval/results/real_run_2026-12-04.json`](../eval/results/real_run_2026-12-04.json).
 
 ## Corpus
 
@@ -20,7 +22,11 @@ Run date: 2026-12-04 (Groq runs on the evening of 2026-12-04, a quota check on 2
 
 ## Golden set: `eval/golden_real.jsonl`
 
-The set has 56 questions, written the way an engineer would ask them rather than copied from the manuals:
+The set has 56 questions, phrased the way an engineer would ask them rather than copied from the manuals.
+
+**Who wrote it.** The questions were written by an LLM assistant (Claude) while building this project, after it had read the indexed chunks. On average, 43% of a question's content words appear in its evidence chunk, against 7% for a random chunk. Retrieval scores on this set are therefore likely optimistic. A held-out set written by a person who has not looked at the chunks is the next step.
+
+The set contains:
 
 - **46 answerable:** 12 on motors, 12 on pumps, 12 on compressed air, 6 on OSHA lockout/tagout, and 4 on the defect SOP and maintenance logs.
   - Each label (document and section) and its evidence sentence was checked against `data/index/chunks.jsonl` by `scripts/check_golden.py`, which found 0 problems.
@@ -59,25 +65,36 @@ The pipeline refuses to answer when the top rerank score of the first retrieval 
 | **MiniLM (chosen)** | **0.0025** | 0.946 | 1/46 (o06) | 2/10 (traps t06, t01) |
 | bge-reranker-base | 0.0251 | 0.946 | 3/46 | 0/10 (margin 0.0245 vs 0.0258) |
 
-`.env.example` now sets `FM_RERANK_MODEL=cross-encoder/ms-marco-MiniLM-L-6-v2` and `FM_MIN_RELEVANCE=0.0025`.
+**These accuracies are optimistic.** The threshold was tuned and reported on the same 56 questions, and only 10 of them are negatives.
+
+| Reranker | In-sample accuracy | Leave-one-out accuracy | Bootstrap threshold, 5–95% range |
+|---|---|---|---|
+| MiniLM | 0.946 | **0.893** | 0.0001–0.0064 |
+| bge-reranker-base | 0.946 | **0.929** | 0.0002–0.0274 |
+
+Leave-one-out means: for each question, choose the threshold on the other 55, then test on that question. It is the more honest estimate. The wide bootstrap range shows that the threshold is not stable with this few negatives.
+
+The calibrated thresholds are now the per-reranker defaults in `forgemind/config.py`: MiniLM 0.0025, bge-reranker-base 0.0251, and 0.15 for the offline lexical fallback. `FM_MIN_RELEVANCE` overrides them.
 
 ## 3. End to end with Groq (56 questions, `--delay 2`)
 
 | Metric | Value |
 |---|---|
-| Faithfulness (LLM judge, gpt-oss-120b) | 0.941 |
+| Faithfulness (LLM judge, gpt-oss-120b; not checked against human labels) | 0.941 |
 | Abstention accuracy (retrieval check + model refusal) | 0.929 |
 | Citation rate, as measured | 0.69 (see below) |
 | p50 / p95 latency | 2.07 s / 8.75 s |
 | p50 time to first token | 2.01 s |
-| Cost per 100 queries | $0.025 |
+| Cost per 100 queries | ~$0.025, estimated from the placeholder list prices in `forgemind/llm/pricing.py` (actual spend on the free tier: $0) |
 | Small-model share | 64% |
 | LLM failures (rewrite / judge / answer) | 0 / 0 / 0 (62 HTTP 429 retries, all recovered) |
 
 | Cache (same 56 questions replayed) | First pass | Repeat pass |
 |---|---|---|
 | Average latency | 5.62 s | 1.68 s (−70%) |
-| Cost | $0.0139 | $0.0061 |
+| Cost (estimated) | $0.0139 | $0.0061 |
+
+The replay sends exactly the same questions again, so these are exact-match hits. That is still what the cache does today: similarity matching is now opt-in (`FM_SEMANTIC_CACHE`) after the audit showed it can serve the answer to the opposite question. An exact hit takes ~70 ms on this laptop, mostly the query embedding. The repeat pass averages 1.68 s because unanswerable and ungrounded answers are never cached, so those questions run again.
 
 **Citation bug found by this run.** gpt-oss often writes citations as `【1】` or `【1†source】` instead of `[1]`. The validator only knew `[n]`, so correctly grounded answers were counted as uncited. That is why the citation rate was 0.69.
 
@@ -85,16 +102,18 @@ The pipeline refuses to answer when the top rerank score of the first retrieval 
 
 **A rerun after the fix is not valid.** It hit the Groq free-tier daily token limit for gpt-oss-20b (200k tokens per day). Once the limit was hit, answers fell back to "model unavailable, here are the sources". The resulting numbers (faithfulness 0.743, p95 123 s) measure the rate limit, not the system, so they are not reported as results.
 
-To re-measure the citation rate with the fix, run the command below on a fresh daily quota:
+To re-measure the citation rate with the fix, run the command below on a fresh daily quota. It checkpoints every question, and only clean answers count:
 
 ```
-python eval/run_eval.py --golden eval/golden_real.jsonl --delay 3
+python eval/run_eval.py --golden eval/golden_real.jsonl --delay 3 --skip-cache-eval --stop-on-quota --judge-model qwen/qwen3.8-27b
 ```
+
+Note that `--judge-model` changes the judge, so the new faithfulness number is not directly comparable to 0.941.
 
 ## Conclusion
 
-1. On real manuals, hybrid retrieval with the MiniLM rerank is clearly better than naive dense RAG: Hit@5 rises from 0.826 to 0.891 and MRR from 0.722 to 0.804. Answers are well grounded (faithfulness 0.94) and cheap (about $0.025 per 100 queries).
-2. The weak spot is near-domain traps: 2 of 6 (wind-turbine gearbox oil, car engine overheating) score above the threshold and get answered from loosely related manual text.
-3. The threshold of 0.0025 was tuned on the same 56 questions it is reported on, and the margins are thin (o06 at 0.00063 is refused). Expect lower accuracy on new questions; a held-out set is needed.
+1. On real manuals, hybrid retrieval with the MiniLM rerank is clearly better than naive dense RAG: Hit@5 rises from 0.826 to 0.891 and MRR from 0.722 to 0.804. The LLM judge rates the answers as well grounded (0.94, unvalidated), and the estimated cost is about $0.025 per 100 queries.
+2. The weak spot is near-domain traps: 2 of 6 (wind-turbine gearbox oil, car engine overheating) score above the threshold. They then depend on the model refusing; in one audit spot check, gpt-oss-120b did refuse the car-engine question.
+3. The threshold of 0.0025 was tuned on the same 56 questions it is reported on, and the margins are thin (o06 at 0.00063 is refused). Leave-one-out accuracy is 0.893, not 0.946. The set was written by an LLM that had read the chunks, so a held-out, human-written set is needed.
 4. Latency is dominated by CPU reranking (~1.5–1.9 s) and Groq free-tier rate limits (p95 8.7 s). A GPU or a smaller candidate pool would cut it.
 5. The label for log question d04 is lenient (60 log rows match its section), and c07 (dryer dew point) was refused by the model even though the manual covers it. The post-fix citation rate is still unmeasured because of the daily quota.

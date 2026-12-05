@@ -6,6 +6,7 @@ same file. Swap for Postgres or Langfuse later without changing the pipeline.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
@@ -39,10 +40,18 @@ CREATE INDEX IF NOT EXISTS idx_requests_ts ON requests(ts);
 """
 
 
+def hash_query(query: str) -> str:
+    return "sha256:" + hashlib.sha256(query.encode("utf-8")).hexdigest()
+
+
 class Tracker:
-    def __init__(self, db_path: Path):
+    """`hash_queries=True` (public demo) stores a SHA-256 of each question instead of its text,
+    so repeat questions can still be counted but nobody can read what visitors asked."""
+
+    def __init__(self, db_path: Path, hash_queries: bool = False):
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self.db_path = db_path
+        self.hash_queries = hash_queries
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(db_path, check_same_thread=False)
         self._conn.execute("PRAGMA journal_mode=WAL")
@@ -50,8 +59,9 @@ class Tracker:
 
     def log(self, answer: Answer, confidence: float | None) -> str:
         rid = uuid.uuid4().hex[:12]
+        query = hash_query(answer.query) if self.hash_queries else answer.query[:500]
         row = (
-            rid, time.time(), answer.query[:500], answer.route, answer.usage.model, int(answer.cache_hit),
+            rid, time.time(), query, answer.route, answer.usage.model, int(answer.cache_hit),
             answer.latency_ms.get("total", 0.0), json.dumps(answer.latency_ms),
             answer.usage.prompt_tokens, answer.usage.completion_tokens, answer.usage.cost_usd,
             confidence, len(answer.citations), (answer.defect or {}).get("label"), None,

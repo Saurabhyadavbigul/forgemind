@@ -27,6 +27,7 @@ import numpy as np
 
 log = logging.getLogger(__name__)
 
+MAX_IMAGE_PIXELS = 25_000_000          # ~5000x5000; NEU-DET images are 200x200
 NEU_LABELS = ["crazing", "inclusion", "patches", "pitted_surface", "rolled-in_scale", "scratches"]
 
 DEFECT_QUERIES = {
@@ -77,9 +78,7 @@ class DefectDetector:
         return self.session is not None
 
     def _preprocess(self, image_bytes: bytes) -> np.ndarray:
-        from PIL import Image
-
-        img = Image.open(io.BytesIO(image_bytes)).convert("RGB").resize((self.input_size, self.input_size))
+        img = open_image(image_bytes).convert("RGB").resize((self.input_size, self.input_size))
         x = np.asarray(img, dtype=np.float32) / 255.0
         x = (x - np.array([0.485, 0.456, 0.406], dtype=np.float32)) / np.array([0.229, 0.224, 0.225], dtype=np.float32)
         return x.transpose(2, 0, 1)[None]                     # (1, 3, H, W)
@@ -106,6 +105,23 @@ class DefectDetector:
             label = self.labels[c - 1] if has_bg else self.labels[c]
             return DefectResult(label, float(probs[c][mask].mean()), 100.0 * mask.mean())
         raise ValueError(f"Unexpected model output shape {out.shape}")
+
+
+def open_image(image_bytes: bytes):
+    """Open an upload safely. ValueError for empty, non-image, corrupt or huge (decompression bomb)
+    files; the pixel count is read from the header, before the image is decoded."""
+    from PIL import Image, UnidentifiedImageError
+
+    if not image_bytes:
+        raise ValueError("empty file")
+    try:
+        img = Image.open(io.BytesIO(image_bytes))
+        if img.width * img.height > MAX_IMAGE_PIXELS:
+            raise ValueError(f"image too large ({img.width}x{img.height} pixels)")
+        img.load()
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+        raise ValueError(f"not a readable image: {exc}") from exc
+    return img
 
 
 def _softmax(x: np.ndarray, axis: int = -1) -> np.ndarray:

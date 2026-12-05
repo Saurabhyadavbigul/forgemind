@@ -240,6 +240,12 @@ class OfflineLLM:
 
 
 def build_llm(provider: str, timeout_s: float = 30.0) -> LLM:
+    if provider == "auto":
+        if os.environ.get("GROQ_API_KEY"):
+            provider = "groq"
+        else:
+            log.warning("FM_LLM_PROVIDER=auto and GROQ_API_KEY is not set: using the offline extractive model")
+            provider = "offline"
     if provider == "offline":
         return OfflineLLM()
     return OpenAICompatClient(provider, timeout_s)

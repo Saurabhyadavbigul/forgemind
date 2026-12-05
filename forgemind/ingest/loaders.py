@@ -98,6 +98,15 @@ def load_pdf(path: Path, doc_id: str | None = None) -> Iterator[Section]:
     doc_id = doc_id or path.name
 
     doc = pymupdf.open(path)
+    try:
+        if doc.needs_pass:
+            raise ValueError("encrypted PDF (password required)")
+        yield from _pdf_sections(doc, path, doc_id)
+    finally:
+        doc.close()                     # always release the file (Windows keeps it locked otherwise)
+
+
+def _pdf_sections(doc, path: Path, doc_id: str) -> Iterator[Section]:
     title = (doc.metadata or {}).get("title") or path.stem.replace("_", " ")
 
     sizes: Counter[float] = Counter()
@@ -162,7 +171,6 @@ def load_pdf(path: Path, doc_id: str | None = None) -> Iterator[Section]:
         if buf:  # flush at page end so every chunk keeps an exact page number
             yield Section(doc_id, title, heading, pno, _clean("\n".join(buf)))
             buf = []
-    doc.close()
 
 
 # ---------------------------------------------------------------- Markdown / text

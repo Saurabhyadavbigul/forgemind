@@ -14,11 +14,14 @@ def _unit(v):
 
 
 def test_cache_exact_semantic_and_miss():
-    c = SemanticCache(dim=3, max_items=4, threshold=0.9)
-    c.put("Motor overheating?", _unit([1, 0, 0]), "A")
-    assert c.get("motor   overheating", _unit([0, 1, 0])).exact           # exact after normalisation
-    hit = c.get("different words", _unit([1, 0.1, 0]))
+    c = SemanticCache(dim=3, max_items=4, threshold=0.9)                 # default: exact match only
+    c.put("Motor overheating, what to check?", _unit([1, 0, 0]), "A")
+    assert c.get("motor   overheating what to check", _unit([0, 1, 0])).exact   # exact after normalisation
+    assert c.get("What to check: motor overheating", _unit([1, 0.1, 0])) is None  # similar, but semantic is off
+    c.semantic = True
+    hit = c.get("What to check: motor overheating", _unit([1, 0.1, 0]))
     assert hit and not hit.exact and hit.value == "A"
+    assert c.get("different words entirely", _unit([1, 0.1, 0])) is None       # similar vector, other words
     assert c.get("pump", _unit([0, 1, 0])) is None
     c.put("scoped", _unit([0, 0, 1]), "S", scope="dense|")
     assert c.get("scoped", _unit([0, 0, 1]), scope="hybrid_rerank|") is None

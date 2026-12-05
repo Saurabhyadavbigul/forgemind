@@ -1,6 +1,6 @@
 """ForgeMind orchestration.
 
-    input guardrail -> defect tool (if image) -> semantic cache -> router
+    input guardrail -> defect tool (if image) -> answer cache -> demo budget -> router
     -> query rewrite (short/vague queries only) -> hybrid retrieval + rerank
     -> abstain if low confidence -> LLM answer (streamed) -> citation check
     -> cache + metrics
@@ -19,6 +19,7 @@ from typing import Any, Iterator
 from forgemind.agent.cache import SemanticCache
 from forgemind.agent.defect_tool import DefectDetector, DefectResult, defect_query
 from forgemind.agent.guardrails import ABSTAIN_TEXT, check_input, validate_citations
+from forgemind.agent.limits import DailyLimiter
 from forgemind.agent.router import Route, route_query
 from forgemind.config import Settings, get_settings
 from forgemind.llm import prompts
@@ -33,6 +34,8 @@ from forgemind.schemas import Answer, Usage
 log = logging.getLogger(__name__)
 Event = dict[str, Any]
 NO_DEFECT_TEXT = "No surface defect was detected in the uploaded image."
+BAD_IMAGE_TEXT = "The uploaded file could not be read as an image (use a JPG, PNG or BMP photo)."
+LIMIT_TEXT = "The public demo has reached its daily question limit. Please try again tomorrow."
 
 
 class ForgeMind:
@@ -45,6 +48,8 @@ class ForgeMind:
         self.cache = cache
         self.detector = detector
         self.tracker = tracker
+        # public demo: one shared LLM key, so LLM-backed requests per day are capped
+        self.limiter = DailyLimiter(settings.demo_max_requests_per_day) if settings.public_demo else None
 
     # ------------------------------------------------------------------ factory
     @classmethod
@@ -72,10 +77,11 @@ class ForgeMind:
         if reranker is not None:
             reranker.score("warm-up query", ["warm-up passage"])
         log.info("Warm-up done in %.0f ms", (time.perf_counter() - t) * 1000)
-        cache = SemanticCache(embedder.dim, s.cache_max_items, s.cache_threshold, s.cache_ttl_s) \
-            if s.cache_enabled else None
+        cache = SemanticCache(embedder.dim, s.cache_max_items, s.cache_threshold, s.cache_ttl_s,
+                              semantic=s.semantic_cache) if s.cache_enabled else None
         return cls(s, retriever, build_llm(s.llm_provider, s.llm_timeout_s), cache,
-                   DefectDetector(s.defect_model_path), Tracker(s.metrics_db) if track else None)
+                   DefectDetector(s.defect_model_path),
+                   Tracker(s.metrics_db, hash_queries=s.public_demo) if track else None)
 
     def model_for(self, tier: str) -> str:
         if isinstance(self.llm, OfflineLLM):
@@ -102,12 +108,20 @@ class ForgeMind:
             return now
 
         query = (query or "").strip()
+        if self.s.public_demo:            # the demo always runs the evaluated production mode
+            mode, use_cache = "hybrid_rerank", True
 
         # 1. defect tool ------------------------------------------------------
         defect: DefectResult | None = None
         if image is not None and self.detector is not None:
             t = time.perf_counter()
-            defect = self.detector.predict(image)
+            try:
+                defect = self.detector.predict(image)
+            except ValueError as exc:      # not an image, empty, corrupt or too large
+                log.warning("defect tool rejected the upload: %s", exc)
+                yield from self._finish(Answer(query=query or "(image)", text=BAD_IMAGE_TEXT, route="blocked"),
+                                        t0, timings, None)
+                return
             lap("defect_model", t)
         if defect is None and defect_label:
             defect = DefectResult(defect_label, 1.0, source="manual")
@@ -135,7 +149,7 @@ class ForgeMind:
                                            route="blocked", defect=defect_dict), t0, timings, None)
             return
 
-        # 3. semantic cache --------------------------------------------------
+        # 3. answer cache ----------------------------------------------------
         t = time.perf_counter()
         qvec = self.embedder.embed_query(query)
         cache_scope = f"{mode}|{defect.label if defect else ''}"   # never mix modes / defects
@@ -149,6 +163,13 @@ class ForgeMind:
                 yield {"type": "token", "text": ans.text}
                 yield from self._finish(ans, t0, timings, None)
                 return
+
+        # 3b. public demo budget: cache hits above are free, everything below may call the LLM
+        if self.limiter is not None and not self.limiter.try_acquire():
+            yield {"type": "token", "text": LIMIT_TEXT}
+            yield from self._finish(Answer(query=query, text=LIMIT_TEXT, route="limited", defect=defect_dict),
+                                    t0, timings, None)
+            return
 
         # 4. route -----------------------------------------------------------
         # an image or a manually picked defect both need the defect-aware (large) model
@@ -195,10 +216,10 @@ class ForgeMind:
         yield {"type": "sources", "citations": citations, "confidence": result.confidence}
 
         # 7. abstain when the manuals do not cover the question ---------------
-        # Only the reranker gives a calibrated confidence, so abstaining happens in
+        # Only the reranker gives a usable confidence score, so abstaining happens in
         # hybrid_rerank (production) mode. dense / sparse / hybrid are ablation
         # baselines and intentionally have no abstain step (confidence is None).
-        if result.confidence is not None and result.confidence < self.s.min_relevance:
+        if result.confidence is not None and result.confidence < self.min_relevance:
             ans = Answer(query=query, text=ABSTAIN_TEXT, route="abstain", defect=defect_dict,
                          rewritten_query=rewritten, usage=usage_total)
             yield {"type": "token", "text": ABSTAIN_TEXT}
@@ -258,6 +279,11 @@ class ForgeMind:
             self.cache.put(query, qvec, ans, scope=cache_scope)
 
         yield from self._finish(ans, t0, timings, result.confidence)
+
+    @property
+    def min_relevance(self) -> float:
+        """Abstain threshold for the active reranker (calibrated per model, see config.py)."""
+        return self.s.min_relevance_for(getattr(self.retriever.reranker, "name", None))
 
     # ------------------------------------------------------------------ helpers
     def _finish(self, ans: Answer, t0: float, timings: dict, confidence: float | None) -> Iterator[Event]:

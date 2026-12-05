@@ -2,10 +2,12 @@
 
 Hybrid search is fast but scores query and passage independently. A
 cross-encoder reads them together and is far more precise, but costs one model
-pass per pair, so it runs only on the ~30 fused candidates, never the corpus.
+pass per pair, so it runs only on the top fused candidates (FM_RERANK_CANDIDATES,
+15 by default), never the corpus.
 
-Both rerankers return scores in [0, 1] so one guardrail threshold works for
-either: below `min_relevance` the system says "I don't know".
+Both rerankers return scores in [0, 1], but the scales differ a lot between models
+(they are not probabilities), so the abstain threshold is calibrated per reranker:
+see DEFAULT_MIN_RELEVANCE in forgemind/config.py.
 """
 from __future__ import annotations
 

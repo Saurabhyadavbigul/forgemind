@@ -14,12 +14,17 @@ RUN pip install -r requirements.txt
 USER user
 ENV HOME=/home/user PATH=/home/user/.local/bin:$PATH
 
-# Bake model weights into the image so the first request is not slow
+# Bake the evaluated models into the image so the first request is not slow
 RUN python -c "from sentence_transformers import SentenceTransformer, CrossEncoder; \
-SentenceTransformer('BAAI/bge-small-en-v1.5'); CrossEncoder('BAAI/bge-reranker-base')"
+SentenceTransformer('BAAI/bge-small-en-v1.5'); CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2')"
 
+# Deploy what was evaluated: the DOE manuals (downloaded and SHA-256 verified) plus whatever is
+# already in data/raw (add osha_3120_lockout.pdf to the Space repo, see data/README.md)
 COPY --chown=user:user . .
-RUN python scripts/build_index.py
+RUN python scripts/download_manuals.py && python scripts/build_index.py
+
+# A public Space: hide query text, fix the production mode, cap usage (override with -e)
+ENV FM_PUBLIC_DEMO=true
 
 # Hugging Face Spaces expects port 7860; override with -e PORT=...
 ENV PORT=7860

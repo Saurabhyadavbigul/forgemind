@@ -6,28 +6,23 @@
 `maintenance_logs.csv` (synthetic, regenerate with `python scripts/generate_logs.py`).
 Enough to run and test everything.
 
-## 2. Real public documents (download yourself)
-
-Search these names and download the PDFs into `data/raw/`:
-
-| Document | Publisher | Covers |
-|---|---|---|
-| Improving Motor and Drive System Performance: A Sourcebook for Industry | U.S. Department of Energy | motors, drives |
-| Improving Pumping System Performance: A Sourcebook for Industry | U.S. Department of Energy | pumps, cavitation |
-| Improving Compressed Air System Performance: A Sourcebook for Industry | U.S. Department of Energy | compressors |
-| Control of Hazardous Energy (Lockout/Tagout), OSHA 3120 | OSHA | lockout tagout |
-| Bearing maintenance handbook | a bearing manufacturer's website | bearings, lubrication |
-
-Keep the folder to 8-10 PDFs at first. Then:
+## 2. Real public documents (the evaluated corpus)
 
 ```bash
-# in .env
-FM_DOCS_DIR=data/raw
-python scripts/build_index.py
+python scripts/download_manuals.py     # downloads + verifies the 3 DOE PDFs, copies the demo SOP and logs
+python scripts/build_index.py          # data/raw is the default docs folder once it has documents
 ```
 
-Copy `data/sample_docs/surface_defects_sop.md` and `maintenance_logs.csv` into `data/raw/`
-as well if you want the defect workflow to keep working.
+| File | Document | Publisher | Source |
+|---|---|---|---|
+| doe_motors.pdf | Improving Motor and Drive System Performance: A Sourcebook for Industry | U.S. DOE | downloaded by the script |
+| doe_pumps.pdf | Improving Pumping System Performance: A Sourcebook for Industry | U.S. DOE | downloaded by the script |
+| doe_compressed_air.pdf | Improving Compressed Air System Performance: A Sourcebook for Industry | U.S. DOE | downloaded by the script |
+| osha_3120_lockout.pdf | Control of Hazardous Energy (Lockout/Tagout), OSHA 3120 | OSHA | **by hand** (osha.gov blocks scripted downloads) |
+
+The script checks every file: it must start with `%PDF`, and its size and SHA-256 must match the edition `eval/golden_real.jsonl` was labelled on. For OSHA 3120 it prints the official URL, the expected SHA-256, and how to add the file to a Hugging Face Space.
+
+A file that cannot be read (corrupt, password-protected, or scanned without a text layer) is skipped with a warning and listed under `skipped_documents` in `data/index/meta.json` and `/health`. The index build fails only if no document loads. Scanned manuals need OCR first.
 
 ## 3. Defect images
 

@@ -38,9 +38,16 @@ with st.sidebar:
         f"- LLM: `{fm.llm.provider}`\n"
         f"- Defect model: {'loaded' if fm.detector and fm.detector.available else 'not loaded (pick type manually)'}"
     )
-    mode = st.selectbox("Retrieval mode", ["hybrid_rerank", "hybrid", "dense", "sparse"],
-                        help="Switch modes to see the ablation live")
-    use_cache = st.toggle("Semantic cache", value=True)
+    PUBLIC = fm.s.public_demo
+    if PUBLIC:
+        # public demo: always the evaluated production mode with abstain, cache on, usage capped
+        mode, use_cache = "hybrid_rerank", True
+        st.caption(f"Public demo: production mode (hybrid + rerank + abstain), "
+                   f"{fm.s.demo_max_questions_per_session} questions per session.")
+    else:
+        mode = st.selectbox("Retrieval mode", ["hybrid_rerank", "hybrid", "dense", "sparse"],
+                            help="Switch modes to see the ablation live")
+        use_cache = st.toggle("Answer cache", value=True)
     if st.button("Clear chat"):
         st.session_state.history = []
         st.session_state.last = None
@@ -65,7 +72,13 @@ with chat_tab:
             st.markdown(turn["a"])
 
     question = st.chat_input("Describe the problem, e.g. 'Conveyor motor is overheating'")
+    st.session_state.setdefault("asked", 0)
+    if (question or run_image) and PUBLIC and st.session_state.asked >= fm.s.demo_max_questions_per_session:
+        st.warning(f"This demo allows {fm.s.demo_max_questions_per_session} questions per session. "
+                   "Thanks for trying ForgeMind!")
+        question, run_image = None, False
     if question or run_image:
+        st.session_state.asked += 1
         q = question or ""
         image_bytes = img_file.getvalue() if (run_image and img_file) else None
         with st.chat_message("user"):
@@ -155,8 +168,9 @@ with dash_tab:
                                    title="Average time per stage (ms)"), width="stretch")
             c4.plotly_chart(px.line(df, x="time", y=df.cost_usd.cumsum(), title="Cumulative cost (USD)"),
                             width="stretch")
-            st.dataframe(df[["time", "query", "route", "model", "cache_hit", "total_ms", "cost_usd",
-                             "confidence", "feedback"]].iloc[::-1], width="stretch", hide_index=True)
+            if not PUBLIC:       # the per-request table shows question text: never on a public demo
+                st.dataframe(df[["time", "query", "route", "model", "cache_hit", "total_ms", "cost_usd",
+                                 "confidence", "feedback"]].iloc[::-1], width="stretch", hide_index=True)
 
 # ============================================================== evaluation
 with eval_tab:
@@ -176,5 +190,5 @@ with eval_tab:
             st.subheader("End-to-end")
             st.json(r["end_to_end"])
         if r.get("cache"):
-            st.subheader("Semantic cache (repeat traffic)")
+            st.subheader("Answer cache (repeat traffic)")
             st.json(r["cache"])
