@@ -24,7 +24,7 @@ Run date: 2026-12-04 (Groq runs on the evening of 2026-12-04, a quota check on 2
 
 The set has 56 questions, phrased the way an engineer would ask them rather than copied from the manuals.
 
-**Who wrote it.** The questions were written by an LLM assistant (Claude) while building this project, after it had read the indexed chunks. On average, 43% of a question's content words appear in its evidence chunk, against 7% for a random chunk. Retrieval scores on this set are therefore likely optimistic. A held-out set written by a person who has not looked at the chunks is the next step.
+**Who wrote it.** The questions were written by an LLM assistant (Claude) while building this project, after it had read the indexed chunks. On average, 45% of a question's content words (median 43%) appear in its evidence chunk, against 7% for a random chunk (`python scripts/question_overlap.py eval/golden_real.jsonl`). Retrieval scores on this set are therefore likely optimistic. Section 4 tests a held-out set written without access to the chunks.
 
 The set contains:
 
@@ -69,10 +69,12 @@ The pipeline refuses to answer when the top rerank score of the first retrieval 
 
 | Reranker | In-sample accuracy | Leave-one-out accuracy | Bootstrap threshold, 5–95% range |
 |---|---|---|---|
-| MiniLM | 0.946 | **0.893** | 0.0001–0.0064 |
+| MiniLM | 0.946 | **0.893** | 0.00011–0.0076 |
 | bge-reranker-base | 0.946 | **0.929** | 0.0002–0.0274 |
 
 Leave-one-out means: for each question, choose the threshold on the other 55, then test on that question. It is the more honest estimate. The wide bootstrap range shows that the threshold is not stable with this few negatives.
+
+The MiniLM row is reproduced by `python scripts/calibrate_threshold.py` (1000 bootstrap resamples, seed 0). It picks 0.0026, the geometric middle of the same score gap as the configured 0.0025, so both make identical decisions on these 56 questions.
 
 The calibrated thresholds are now the per-reranker defaults in `forgemind/config.py`: MiniLM 0.0025, bge-reranker-base 0.0251, and 0.15 for the offline lexical fallback. `FM_MIN_RELEVANCE` overrides them.
 
@@ -110,10 +112,42 @@ python eval/run_eval.py --golden eval/golden_real.jsonl --delay 3 --skip-cache-e
 
 Note that `--judge-model` changes the judge, so the new faithfulness number is not directly comparable to 0.941.
 
+**Checking the judge.** `python scripts/judge_review.py` samples 20 judged answers from the newest checkpoint (fixed seed) into `eval/judge_review.md`. Each entry shows the question, the answer, the passages the judge saw and its verdict. Mark each one agree or disagree, then run `python scripts/judge_review.py --score` for the judge-human agreement rate. Until that is done, faithfulness numbers remain unvalidated.
+
+## 4. Held-out set: Hinglish plant-floor questions
+
+`eval/golden_heldout.jsonl` has 25 questions **written without access to the indexed text, in Hinglish plant-floor language** (for example *"pump ki bypass line saal bhar se khuli padi hai, isme kuch nuksaan hai kya?"*). 20 are answerable and 5 are traps (bike engine, home fridge, car AC, laptop fan, DG-set battery). The question wording is unchanged from `eval/my_questions.txt`. Labels were found by searching the chunks and are listed with 300 characters of each gold chunk in `eval/heldout_labels_review.md` for a human check. 4 questions (h01, h08, h12, h14) are only partly covered by the manuals and are flagged there. The threshold was **not** tuned on this set.
+
+**Word overlap with the gold chunk** (`scripts/question_overlap.py`; English stopwords and Hinglish function words removed):
+
+| Set | Answerable | Gold chunk, mean | Gold chunk, median | Random chunk |
+|---|---|---|---|---|
+| golden_real (LLM-written, had read the chunks) | 46 | 45% | 43% | 7% |
+| golden_heldout (Hinglish, no access to the chunks) | 20 | 21% | 20% | 5% |
+
+**Retrieval** (answerable questions, k = 5, LLM offline, `scripts/calibrate_threshold.py`):
+
+| Mode | golden_real Hit@5 | golden_real MRR | heldout Hit@5 | heldout MRR |
+|---|---|---|---|---|
+| Dense | 0.826 | 0.722 | 0.35 | 0.204 |
+| Hybrid | 0.848 | 0.697 | 0.35 | 0.235 |
+| Hybrid + MiniLM rerank | 0.891 | 0.804 | **0.45** | **0.333** |
+
+**Abstention with the threshold fixed from golden_real (0.0026; the configured 0.0025 gives the same result):** accuracy **0.24**. All 5 traps are refused, but 19 of 20 answerable questions are refused too. Only h13 is answered.
+
+Why: the MiniLM cross-encoder (ms-marco) and bge-small are English models. On Hinglish, the top rerank score falls to 0.00002–0.003, 10 to 1000 times lower than on English questions, and it overlaps the trap scores (traps 0.00001–0.00003, answerable 0.00002–0.0029). The live pipeline does not fix this. It rewrites a query only when it has 12 words or fewer, and all 20 answerable held-out questions are longer (13–22 words). So an end-to-end run will refuse most of them as well.
+
+Evidence: [`eval/results/heldout_calibration_2026-12-05.json`](../eval/results/heldout_calibration_2026-12-05.json). The end-to-end run on this set is still to do. Each golden set has its own checkpoint (`eval/reports/e2e_checkpoint_<set>.jsonl`), so this run does not overwrite a golden_real run:
+
+```
+python eval/run_eval.py --golden eval/golden_heldout.jsonl --delay 3 --skip-cache-eval --stop-on-quota --judge-model qwen/qwen3.8-27b
+```
+
 ## Conclusion
 
 1. On real manuals, hybrid retrieval with the MiniLM rerank is clearly better than naive dense RAG: Hit@5 rises from 0.826 to 0.891 and MRR from 0.722 to 0.804. The LLM judge rates the answers as well grounded (0.94, unvalidated), and the estimated cost is about $0.025 per 100 queries.
 2. The weak spot is near-domain traps: 2 of 6 (wind-turbine gearbox oil, car engine overheating) score above the threshold. They then depend on the model refusing; in one audit spot check, gpt-oss-120b did refuse the car-engine question.
-3. The threshold of 0.0025 was tuned on the same 56 questions it is reported on, and the margins are thin (o06 at 0.00063 is refused). Leave-one-out accuracy is 0.893, not 0.946. The set was written by an LLM that had read the chunks, so a held-out, human-written set is needed.
+3. The threshold of 0.0025 was tuned on the same 56 questions it is reported on, and the margins are thin (o06 at 0.00063 is refused). Leave-one-out accuracy is 0.893, not 0.946. The set was written by an LLM that had read the chunks.
 4. Latency is dominated by CPU reranking (~1.5–1.9 s) and Groq free-tier rate limits (p95 8.7 s). A GPU or a smaller candidate pool would cut it.
 5. The label for log question d04 is lenient (60 log rows match its section), and c07 (dryer dew point) was refused by the model even though the manual covers it. The post-fix citation rate is still unmeasured because of the daily quota.
+6. **The held-out Hinglish set shows the real gap** (section 4): Hit@5 0.45 instead of 0.891, and the fixed threshold refuses 19 of 20 answerable questions. The English-only reranker and the 12-word limit on query rewrite are the cause. Likely fixes are translating or rewriting non-English queries before retrieval, or using a multilingual reranker. Any fix must be measured again on this set, without tuning the threshold on it.

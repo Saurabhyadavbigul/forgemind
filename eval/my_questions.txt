@@ -1,0 +1,25 @@
+ID fan ki motor 4-5 amp zyada kheench rahi hai nameplate se, body pe haath nahi rakh pa rahe. kya dekhu pehle
+motor teesri baar jal gayi, sahab bol rahe rewind karwa lo, naya lena better hai ya rewind?
+75 kw ki motor lagi hai par load mushkil se 30-35 kw ka hai. chalne do ya chhoti lagwayein?
+cooling tower pump pe VFD lagwane ka plan hai, sach me bijli bachegi ya bas paisa lagega?
+PF 0.7 ke aas paas aa raha hai, bijli bill me penalty aa rahi. motor side se kya kar sakte hain
+teeno phase me voltage barabar nahi aa raha, ek phase thoda kam hai. motor pe koi farak padega?
+flow kam karna tha to operator ne delivery valve aadha band kar diya. ye theek hai kya long term?
+pump se kankad jaisi khad khad awaaz aa rahi hai aur pressure gauge ki sui hil rahi hai
+pump ki rpm thodi kam kar dein to power me kitna farak aayega roughly?
+pump ki bypass line saal bhar se khuli padi hai, isme kuch nuksaan hai kya?
+lagta hai pump hi bada laga diya design walon ne, kaise confirm karein?
+compressor full load pe hai fir bhi shop floor pe 5 bar bhi nahi mil raha
+raat ko plant band rehta hai fir bhi compressor load unload karta rehta hai, kahan ja rahi hai hawa?
+line me leakage bahut hai lagta hai, kaise dhoondhein aur kitna nuksaan hota hai paise me?
+log compressed air se kapde aur floor jhaad rahe hain, isko rokna zaruri hai kya?
+pressure kam aa raha to compressor ka setting 7 se 8 bar kar dein? koi dikkat?
+receiver tank kyon lagate hain, chhota tank hone se kya problem aati hai?
+shift change pe machine pe laga lock agle bande ko kaise handover karein?
+ek hi conveyor pe 4-5 fitter ek saath kaam kar rahe, sab apna apna lock lagayenge kya?
+coil pe rolling direction me lambi seedhi lakeer aa rahi hai, kahan se ho sakti hai?
+bike ka engine garam ho raha hai aur coolant kam ho jata hai [TRAP]
+ghar ka fridge ka compressor baar baar trip ho raha hai [TRAP]
+car ke AC me gas kaise bharwate hain, kitna kharcha [TRAP]
+laptop ka fan bahut shor kar raha hai, kya karu [TRAP]
+DG set ki battery charge nahi ho rahi [TRAP]

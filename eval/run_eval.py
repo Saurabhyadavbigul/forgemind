@@ -9,8 +9,8 @@
     python eval/run_eval.py --judge-model MODEL      # judge with another model (separate quota)
     python eval/run_eval.py --list-models            # chat models available to the API key
 
-Every end-to-end question is written to eval/reports/e2e_checkpoint.jsonl as soon as it is
-answered and judged. A question whose LLM call failed or fell back is not written, so --resume
+Every end-to-end question is written to eval/reports/e2e_checkpoint_<golden>.jsonl (one file per
+golden set, so runs on different sets never overwrite each other) as soon as it is answered and judged. A question whose LLM call failed or fell back is not written, so --resume
 retries it. Final end-to-end metrics are computed from the checkpoint only, so a degraded answer
 never enters them.
 
@@ -47,7 +47,7 @@ from forgemind.retrieval.retriever import MODES        # noqa: E402
 
 EVAL_DIR = ROOT / "eval"
 REPORTS = EVAL_DIR / "reports"
-E2E_CHECKPOINT = REPORTS / "e2e_checkpoint.jsonl"
+E2E_CHECKPOINT = REPORTS / "e2e_checkpoint.jsonl"              # default for direct callers (tests)
 RETRIEVAL_CHECKPOINT = REPORTS / "retrieval_checkpoint.json"
 LLM_DELAY_S = 0.0                    # set by --delay
 STOP_ON_QUOTA = False                # set by --stop-on-quota
@@ -171,7 +171,9 @@ def run_question(fm: ForgeMind, g: dict, judge_model: str) -> tuple[dict | None,
     rec = {
         "id": g.get("id") or g["question"], "question": g["question"], "answerable": g["answerable"],
         "route": ans.route, "abstained": abstained, "text": ans.text,
-        "citations": [{"n": c["n"], "citation": c["citation"]} for c in ans.citations],
+        # passage text is kept so scripts/judge_review.py can show exactly what the judge saw
+        "citations": [{"n": c["n"], "citation": c["citation"], "chunk_id": c["chunk_id"], "text": c["text"]}
+                      for c in ans.citations],
         "cited": bool(re.search(r"\[\d+\]", ans.text)),
         "latency_ms": ans.latency_ms,
         "usage": {"model": ans.usage.model, "prompt_tokens": ans.usage.prompt_tokens,
@@ -269,19 +271,26 @@ def eval_cache(fm: ForgeMind, golden: list[dict]) -> dict:
             "cost_first_pass_usd": round(c1, 6), "cost_repeat_pass_usd": round(c2, 6)}
 
 
-def retrieval_with_checkpoint(fm: ForgeMind, golden: list[dict], k: int, config: dict, resume: bool) -> list[dict]:
+def checkpoint_paths(golden_path: Path) -> tuple[Path, Path]:
+    """(end-to-end, retrieval) checkpoint files for one golden set."""
+    stem = golden_path.stem
+    return REPORTS / f"e2e_checkpoint_{stem}.jsonl", REPORTS / f"retrieval_checkpoint_{stem}.json"
+
+
+def retrieval_with_checkpoint(fm: ForgeMind, golden: list[dict], k: int, config: dict, resume: bool,
+                              checkpoint: Path = RETRIEVAL_CHECKPOINT) -> list[dict]:
     """The ablation includes a rewrite variant (one LLM call per question): reuse a clean earlier result on --resume."""
     key = {**config, "k": k}
-    if resume and RETRIEVAL_CHECKPOINT.exists():
-        saved = json.loads(RETRIEVAL_CHECKPOINT.read_text(encoding="utf-8"))
+    if resume and checkpoint.exists():
+        saved = json.loads(checkpoint.read_text(encoding="utf-8"))
         if saved.get("config") == key:
-            print(f"Resuming: retrieval ablation loaded from {RETRIEVAL_CHECKPOINT.name}")
+            print(f"Resuming: retrieval ablation loaded from {checkpoint.name}")
             return saved["rows"]
     before = FAILURES["rewrite"]
     rows = eval_retrieval(fm, golden, k)
     if FAILURES["rewrite"] == before:
-        RETRIEVAL_CHECKPOINT.parent.mkdir(parents=True, exist_ok=True)
-        RETRIEVAL_CHECKPOINT.write_text(json.dumps({"config": key, "rows": rows}, indent=1), encoding="utf-8")
+        checkpoint.parent.mkdir(parents=True, exist_ok=True)
+        checkpoint.write_text(json.dumps({"config": key, "rows": rows}, indent=1), encoding="utf-8")
     return rows
 
 
@@ -370,22 +379,25 @@ def main() -> None:
         "llm": llm,
         "judge": judge_model,
     }
+    e2e_ckpt, retrieval_ckpt = checkpoint_paths(args.golden)
     try:
-        report["retrieval"] = retrieval_with_checkpoint(fm, golden, args.k, config, args.resume)
+        report["retrieval"] = retrieval_with_checkpoint(fm, golden, args.k, config, args.resume, retrieval_ckpt)
         if not args.retrieval_only:
-            report["end_to_end"] = eval_end_to_end(fm, golden, judge_model, config, args.resume)
+            report["end_to_end"] = eval_end_to_end(fm, golden, judge_model, config, args.resume, e2e_ckpt)
             if not args.skip_cache_eval:
                 report["cache"] = eval_cache(fm, golden)
     except StopRun as exc:
-        print(f"\nSTOPPED (--stop-on-quota): {exc}\nProgress is saved in {E2E_CHECKPOINT}. "
+        print(f"\nSTOPPED (--stop-on-quota): {exc}\nProgress is saved in {e2e_ckpt}. "
               "Run the same command with --resume once the quota resets.")
         sys.exit(3)
     report["llm_failures"] = dict(FAILURES)
 
     out = REPORTS
     out.mkdir(exist_ok=True)
-    (out / "latest.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    (out / "latest.md").write_text(to_markdown(report), encoding="utf-8")
+    report["golden"] = args.golden.name
+    for name in ("latest", args.golden.stem):          # latest.* for the UI, <golden>.* so runs do not overwrite
+        (out / f"{name}.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        (out / f"{name}.md").write_text(to_markdown(report), encoding="utf-8")
     print(to_markdown(report))
 
     if args.gate:

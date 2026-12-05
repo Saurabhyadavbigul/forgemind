@@ -1,0 +1,117 @@
+{
+  "reranker": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+  "tune_set": {
+    "file": "golden_real.jsonl",
+    "questions": 56,
+    "answerable": 46
+  },
+  "heldout_set": {
+    "file": "golden_heldout.jsonl",
+    "questions": 25,
+    "answerable": 20
+  },
+  "threshold": {
+    "chosen_on_tune_set": 0.0026,
+    "configured_default": 0.0025,
+    "in_sample_accuracy": 0.946,
+    "leave_one_out_accuracy": 0.893,
+    "bootstrap_threshold_5_95": [
+      0.00011,
+      0.0076
+    ],
+    "tune_errors": {
+      "answerable_refused": [
+        "o06"
+      ],
+      "unanswerable_answered": [
+        "t01",
+        "t06"
+      ]
+    }
+  },
+  "heldout_abstention": {
+    "accuracy_at_chosen": 0.24,
+    "errors_at_chosen": {
+      "answerable_refused": [
+        "h01",
+        "h02",
+        "h03",
+        "h04",
+        "h05",
+        "h06",
+        "h07",
+        "h08",
+        "h09",
+        "h10",
+        "h11",
+        "h12",
+        "h14",
+        "h15",
+        "h16",
+        "h17",
+        "h18",
+        "h19",
+        "h20"
+      ],
+      "unanswerable_answered": []
+    },
+    "accuracy_at_configured_default": 0.24,
+    "scores": {
+      "h01": 0.000923,
+      "h02": 0.00137,
+      "h03": 0.000501,
+      "h04": 0.00075,
+      "h05": 3.14e-05,
+      "h06": 0.000687,
+      "h07": 3.06e-05,
+      "h08": 0.00162,
+      "h09": 1.8e-05,
+      "h10": 0.00205,
+      "h11": 0.000101,
+      "h12": 0.000463,
+      "h13": 0.00285,
+      "h14": 8.58e-05,
+      "h15": 0.000367,
+      "h16": 0.000921,
+      "h17": 0.000742,
+      "h18": 0.000471,
+      "h19": 3.68e-05,
+      "h20": 0.00074,
+      "h21": 3.4e-05,
+      "h22": 2.47e-05,
+      "h23": 1.4e-05,
+      "h24": 2.15e-05,
+      "h25": 1.24e-05
+    }
+  },
+  "retrieval": {
+    "golden_real.jsonl": {
+      "dense": {
+        "hit@5": 0.826,
+        "mrr": 0.722
+      },
+      "hybrid": {
+        "hit@5": 0.848,
+        "mrr": 0.697
+      },
+      "hybrid_rerank": {
+        "hit@5": 0.891,
+        "mrr": 0.804
+      }
+    },
+    "golden_heldout.jsonl": {
+      "dense": {
+        "hit@5": 0.35,
+        "mrr": 0.204
+      },
+      "hybrid": {
+        "hit@5": 0.35,
+        "mrr": 0.235
+      },
+      "hybrid_rerank": {
+        "hit@5": 0.45,
+        "mrr": 0.333
+      }
+    }
+  }
+}
