@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import os
 import time
 from typing import Any, Iterator
 
@@ -31,6 +32,7 @@ from forgemind.retrieval.embeddings import build_embedder
 from forgemind.retrieval.knowledge_base import KnowledgeBase
 from forgemind.retrieval.reranker import build_reranker
 from forgemind.retrieval.retriever import Retriever
+from forgemind.retrieval.vector_store import QdrantConfig, build_vector_store, describe
 from forgemind.schemas import Answer, Usage
 
 log = logging.getLogger(__name__)
@@ -71,8 +73,12 @@ class ForgeMind:
             kb = KnowledgeBase.build(s.docs_dir, embedder, s)
             kb.save(s.index_dir)
         reranker = build_reranker(s.reranker, s.rerank_model, s.rerank_max_length)
+        store = build_vector_store(s.vector_backend, kb.dense, kb.chunks, kb.embedder_name, QdrantConfig(
+            url=s.qdrant_url or None, path=s.qdrant_folder(), exact=s.qdrant_exact,
+            api_key=os.environ.get("FM_QDRANT_API_KEY") or None))     # secret: env only, never in Settings
+        log.info("Vector backend: %s", describe(store))
         retriever = Retriever(kb, embedder, reranker, s.top_k_candidates, s.top_k_final, s.rrf_k,
-                              rerank_candidates=s.rerank_candidates)
+                              rerank_candidates=s.rerank_candidates, store=store)
 
         # warm-up: the first call into a torch model is much slower (lazy init, allocations),
         # so pay it here instead of on the first user request

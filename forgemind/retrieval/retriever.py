@@ -13,9 +13,13 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Sequence
 
+import numpy as np
+
 from forgemind.retrieval.embeddings import Embedder
+from forgemind.retrieval.indexes import top_k
 from forgemind.retrieval.knowledge_base import KnowledgeBase
 from forgemind.retrieval.reranker import Reranker
+from forgemind.retrieval.vector_store import Filters, NumpyStore, VectorStore, chunk_payload, filter_mask
 from forgemind.schemas import Retrieved
 
 MODES = ("dense", "sparse", "hybrid", "hybrid_rerank")
@@ -44,8 +48,11 @@ def rrf_fuse(rankings: Sequence[Sequence[int]], k: int = 60) -> list[tuple[int, 
 class Retriever:
     def __init__(self, kb: KnowledgeBase, embedder: Embedder, reranker: Reranker | None,
                  candidates: int = 30, final_k: int = 5, rrf_k: int = 60, max_per_section: int = 2,
-                 rerank_candidates: int | None = None):
+                 rerank_candidates: int | None = None, store: VectorStore | None = None):
         self.kb, self.embedder, self.reranker = kb, embedder, reranker
+        # dense search backend; the default is the v1 in-memory NumPy index
+        self.store = store if store is not None else NumpyStore.from_chunks(kb.dense, kb.chunks)
+        self._payloads: list[dict] | None = None
         self.candidates, self.final_k, self.rrf_k = candidates, final_k, rrf_k
         # only the top-N fused results go through the (slow) cross-encoder
         self.rerank_candidates = rerank_candidates or candidates
@@ -69,12 +76,32 @@ class Retriever:
                     break
         return out
 
+    @property
+    def payloads(self) -> list[dict]:
+        if self._payloads is None:
+            self._payloads = [chunk_payload(c, i) for i, c in enumerate(self.kb.chunks)]
+        return self._payloads
+
+    def _bm25_search(self, query: str, mask: np.ndarray | None) -> np.ndarray:
+        if mask is None:
+            return self.kb.bm25.search(query, self.candidates)[0]          # the v1 code path
+        s = np.where(mask, self.kb.bm25.scores(query), 0.0)
+        idx = top_k(s, self.candidates)
+        return idx[s[idx] > 0]
+
     def retrieve(self, queries: str | Sequence[str], mode: str = "hybrid_rerank",
-                 k: int | None = None, rerank_cache: dict[int, float] | None = None) -> RetrievalResult:
+                 k: int | None = None, rerank_cache: dict[int, float] | None = None,
+                 filters: Filters | None = None) -> RetrievalResult:
         """`rerank_cache` (chunk index -> score) lets a second call with the same first
-        query skip pairs that were already scored, e.g. after a query rewrite."""
+        query skip pairs that were already scored, e.g. after a query rewrite.
+        `filters` (doc / source_type / equipment_type / section) restricts both the dense
+        and the BM25 search; see forgemind.retrieval.vector_store."""
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
+        mask = filter_mask(self.payloads, filters) if filters else None
+        if mask is not None and not mask.any():
+            return RetrievalResult([], 0.0 if mode == "hybrid_rerank" and self.reranker is not None else None,
+                                   {"retrieval": 0.0})
         queries = [queries] if isinstance(queries, str) else [q for q in queries if q]
         k = k or self.final_k
         t0 = time.perf_counter()
@@ -84,15 +111,15 @@ class Retriever:
 
         if mode != "sparse":
             for q in queries:
-                idx, _ = self.kb.dense.search(self.embedder.embed_query(q), self.candidates)
+                idx, _ = self.store.search(self.embedder.embed_query(q), self.candidates,
+                                           filters if mask is not None else None)
                 ranking = idx.tolist()
                 rankings.append(ranking)
                 for r, i in enumerate(ranking, 1):
                     dense_rank.setdefault(i, r)
         if mode != "dense":
             for q in queries:
-                idx, _ = self.kb.bm25.search(q, self.candidates)
-                ranking = idx.tolist()
+                ranking = self._bm25_search(q, mask).tolist()
                 rankings.append(ranking)
                 for r, i in enumerate(ranking, 1):
                     sparse_rank.setdefault(i, r)

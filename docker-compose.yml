@@ -12,3 +12,14 @@ services:
     environment: [PORT=8501, FM_PUBLIC_DEMO=false]
     ports: ["8501:8501"]
     volumes: ["./data:/app/data"]
+
+  # Optional Qdrant server (only started with --profile qdrant). Needed when the API and the UI
+  # both use FM_VECTOR_BACKEND=qdrant: Qdrant local mode lets only one process open its folder.
+  #   docker compose --profile qdrant up -d qdrant
+  #   FM_VECTOR_BACKEND=qdrant  FM_QDRANT_URL=http://localhost:6333     (from the host)
+  #   FM_QDRANT_URL=http://qdrant:6333                                  (from the api / ui containers)
+  qdrant:
+    image: qdrant/qdrant:v1.20.3      # matches qdrant-client 1.20
+    profiles: ["qdrant"]
+    ports: ["6333:6333"]
+    volumes: ["./data/qdrant_server:/qdrant/storage"]

@@ -1,0 +1,358 @@
+{
+  "run_at": "2026-12-05 15:39",
+  "machine": {
+    "cpu": "AMD64 Family 23 Model 24 Stepping 1, AuthenticAMD",
+    "os": "Windows-10-10.0.22621-SP0",
+    "python": "3.11.9",
+    "ram_total_gb": 13.9,
+    "ram_available_at_start_gb": 2.4,
+    "ssd_dir": "NVMe SSD (system temp)",
+    "hdd_dir": "SATA HDD",
+    "ram_available_at_start_gb_runs": [
+      2.4,
+      2.2
+    ]
+  },
+  "versions": {
+    "numpy": "2.4.6",
+    "qdrant_client": "1.20.0"
+  },
+  "method": {
+    "k": 10,
+    "warmup_queries": 10,
+    "real_queries": "golden_real questions embedded with bge-small",
+    "synthetic_queries": "200 noisy copies of random rows (gaussian noise 0.025 per dim, cosine ~0.9)",
+    "qdrant_distance": "DOT on L2-normalised vectors (= cosine)",
+    "qdrant_memory": "embedded QdrantClient(':memory:'): same search code as local, no disk",
+    "qdrant_local": "embedded QdrantClient(path=...), exact brute force, single process; qdrant-client persists each point with its own SQLite commit, so build time depends on disk sync latency; reopen_s = open the folder + 1 query",
+    "qdrant_server": "Qdrant server 1.20.3 in Docker Desktop (WSL2) on this laptop, http://localhost:6333; HNSW defaults (m=16, ef_construct=100); hnsw = approximate search",
+    "rss": "process RSS after build minus before; source array excluded"
+  },
+  "results": [
+    {
+      "backend": "numpy",
+      "dataset": "real",
+      "n_vectors": 1527,
+      "dim": 384,
+      "n_queries": 56,
+      "build_s": 0.0,
+      "reopen_s": null,
+      "rss_delta_mb": 2.2,
+      "p50_ms": 0.144,
+      "p95_ms": 0.204,
+      "recall@10": 1.0,
+      "wall_s": 1.2
+    },
+    {
+      "backend": "qdrant_memory",
+      "dataset": "real",
+      "n_vectors": 1527,
+      "dim": 384,
+      "n_queries": 56,
+      "build_s": 1.71,
+      "reopen_s": null,
+      "rss_delta_mb": 61.4,
+      "p50_ms": 2.78,
+      "p95_ms": 3.558,
+      "recall@10": 1.0,
+      "wall_s": 3.4
+    },
+    {
+      "backend": "qdrant_local_ssd",
+      "dataset": "real",
+      "n_vectors": 1527,
+      "dim": 384,
+      "n_queries": 56,
+      "build_s": 9.78,
+      "reopen_s": 0.14,
+      "rss_delta_mb": 67.1,
+      "p50_ms": 1.027,
+      "p95_ms": 1.618,
+      "recall@10": 1.0,
+      "wall_s": 11.3
+    },
+    {
+      "backend": "qdrant_local_hdd",
+      "dataset": "real",
+      "n_vectors": 1527,
+      "dim": 384,
+      "n_queries": 56,
+      "build_s": 354.94,
+      "reopen_s": 0.16,
+      "rss_delta_mb": 65.0,
+      "p50_ms": 0.901,
+      "p95_ms": 1.119,
+      "recall@10": 1.0,
+      "wall_s": 356.5
+    },
+    {
+      "backend": "numpy",
+      "dataset": "syn100000",
+      "n_vectors": 100000,
+      "dim": 384,
+      "n_queries": 200,
+      "build_s": 0.03,
+      "reopen_s": null,
+      "rss_delta_mb": 146.5,
+      "p50_ms": 6.261,
+      "p95_ms": 6.564,
+      "recall@10": 1.0,
+      "wall_s": 4.3
+    },
+    {
+      "backend": "qdrant_memory",
+      "dataset": "syn100000",
+      "n_vectors": 100000,
+      "dim": 384,
+      "n_queries": 200,
+      "build_s": 15.88,
+      "reopen_s": null,
+      "rss_delta_mb": 375.4,
+      "p50_ms": 97.138,
+      "p95_ms": 117.035,
+      "recall@10": 1.0,
+      "wall_s": 40.4
+    },
+    {
+      "backend": "qdrant_local_ssd",
+      "dataset": "syn100000",
+      "n_vectors": 100000,
+      "dim": 384,
+      "n_queries": 200,
+      "build_s": 650.77,
+      "reopen_s": 32.95,
+      "rss_delta_mb": 377.4,
+      "p50_ms": 16.735,
+      "p95_ms": 19.009,
+      "recall@10": 1.0,
+      "wall_s": 694.3
+    },
+    {
+      "backend": "qdrant_server_exact",
+      "dataset": "real",
+      "n_vectors": 1527,
+      "dim": 384,
+      "n_queries": 56,
+      "build_s": 12.74,
+      "reopen_s": null,
+      "rss_delta_mb": 58.7,
+      "server_mem_delta_mb": 98.7,
+      "p50_ms": 15.851,
+      "p95_ms": 18.752,
+      "recall@10": 1.0,
+      "wall_s": 22.5
+    },
+    {
+      "backend": "qdrant_server_hnsw",
+      "dataset": "real",
+      "n_vectors": 1527,
+      "dim": 384,
+      "n_queries": 56,
+      "build_s": 8.91,
+      "reopen_s": null,
+      "rss_delta_mb": 60.4,
+      "server_mem_delta_mb": 74.5,
+      "p50_ms": 16.093,
+      "p95_ms": 21.524,
+      "recall@10": 1.0,
+      "wall_s": 13.6
+    },
+    {
+      "backend": "qdrant_server_exact",
+      "dataset": "syn100000",
+      "n_vectors": 100000,
+      "dim": 384,
+      "n_queries": 200,
+      "build_s": 144.02,
+      "reopen_s": null,
+      "rss_delta_mb": 63.8,
+      "server_mem_delta_mb": 4.6,
+      "p50_ms": 18.787,
+      "p95_ms": 35.941,
+      "recall@10": 1.0,
+      "wall_s": 155.5
+    },
+    {
+      "backend": "qdrant_server_hnsw",
+      "dataset": "syn100000",
+      "n_vectors": 100000,
+      "dim": 384,
+      "n_queries": 200,
+      "build_s": 136.69,
+      "reopen_s": null,
+      "rss_delta_mb": 61.7,
+      "server_mem_delta_mb": 11.9,
+      "p50_ms": 11.291,
+      "p95_ms": 31.394,
+      "recall@10": 0.4475,
+      "wall_s": 146.5
+    }
+  ],
+  "skipped": [
+    {
+      "backend": "qdrant_local_hdd",
+      "dataset": "syn100000",
+      "reason": "not run: qdrant-client local mode commits every point separately to SQLite; on the HDD the real index (1,527 points) already takes minutes, so this size would take hours"
+    },
+    {
+      "backend": "numpy",
+      "dataset": "syn1000000",
+      "reason": "numpy on syn1000000: needs ~4.8 GB RAM, 2.9 GB available"
+    },
+    {
+      "backend": "qdrant_memory",
+      "dataset": "syn1000000",
+      "reason": "qdrant_memory on syn1000000: needs ~9.1 GB RAM, 2.9 GB available"
+    },
+    {
+      "backend": "qdrant_local_ssd",
+      "dataset": "syn1000000",
+      "reason": "qdrant_local_ssd on syn1000000: needs ~9.1 GB RAM, 2.9 GB available"
+    },
+    {
+      "backend": "qdrant_local_hdd",
+      "dataset": "syn1000000",
+      "reason": "not run: qdrant-client local mode commits every point separately to SQLite; on the HDD the real index (1,527 points) already takes minutes, so this size would take hours"
+    },
+    {
+      "backend": "qdrant_server_exact",
+      "dataset": "syn1000000",
+      "reason": "qdrant_server_exact on syn1000000: needs ~9.1 GB RAM, 1.5 GB available"
+    },
+    {
+      "backend": "qdrant_server_hnsw",
+      "dataset": "syn1000000",
+      "reason": "qdrant_server_hnsw on syn1000000: needs ~9.1 GB RAM, 1.5 GB available"
+    }
+  ],
+  "golden_real_parity": {
+    "golden": "golden_real.jsonl",
+    "llm": "offline (only the rewrite ablation uses it)",
+    "embedder": "BAAI/bge-small-en-v1.5",
+    "reranker": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+    "compared": [
+      "qdrant",
+      "qdrant_server_exact"
+    ],
+    "identical": true,
+    "differences": {
+      "qdrant": [],
+      "qdrant_server_exact": []
+    },
+    "numpy": [
+      {
+        "mode": "dense",
+        "hit@5": 0.826,
+        "mrr": 0.722,
+        "recall@5": 0.826,
+        "p50_ms": 45.53
+      },
+      {
+        "mode": "sparse",
+        "hit@5": 0.717,
+        "mrr": 0.589,
+        "recall@5": 0.717,
+        "p50_ms": 0.3
+      },
+      {
+        "mode": "hybrid",
+        "hit@5": 0.848,
+        "mrr": 0.697,
+        "recall@5": 0.848,
+        "p50_ms": 49.67
+      },
+      {
+        "mode": "hybrid_rerank",
+        "hit@5": 0.891,
+        "mrr": 0.804,
+        "recall@5": 0.88,
+        "p50_ms": 2307.52
+      },
+      {
+        "mode": "hybrid_rerank + rewrite",
+        "hit@5": 0.891,
+        "mrr": 0.804,
+        "recall@5": 0.88,
+        "p50_ms": 1845.92
+      }
+    ],
+    "qdrant": [
+      {
+        "mode": "dense",
+        "hit@5": 0.826,
+        "mrr": 0.722,
+        "recall@5": 0.826,
+        "p50_ms": 62.41
+      },
+      {
+        "mode": "sparse",
+        "hit@5": 0.717,
+        "mrr": 0.589,
+        "recall@5": 0.717,
+        "p50_ms": 0.42
+      },
+      {
+        "mode": "hybrid",
+        "hit@5": 0.848,
+        "mrr": 0.697,
+        "recall@5": 0.848,
+        "p50_ms": 67.86
+      },
+      {
+        "mode": "hybrid_rerank",
+        "hit@5": 0.891,
+        "mrr": 0.804,
+        "recall@5": 0.88,
+        "p50_ms": 1861.71
+      },
+      {
+        "mode": "hybrid_rerank + rewrite",
+        "hit@5": 0.891,
+        "mrr": 0.804,
+        "recall@5": 0.88,
+        "p50_ms": 2154.17
+      }
+    ],
+    "qdrant_server_exact": [
+      {
+        "mode": "dense",
+        "hit@5": 0.826,
+        "mrr": 0.722,
+        "recall@5": 0.826,
+        "p50_ms": 78.14
+      },
+      {
+        "mode": "sparse",
+        "hit@5": 0.717,
+        "mrr": 0.589,
+        "recall@5": 0.717,
+        "p50_ms": 0.62
+      },
+      {
+        "mode": "hybrid",
+        "hit@5": 0.848,
+        "mrr": 0.697,
+        "recall@5": 0.848,
+        "p50_ms": 79.59
+      },
+      {
+        "mode": "hybrid_rerank",
+        "hit@5": 0.891,
+        "mrr": 0.804,
+        "recall@5": 0.88,
+        "p50_ms": 2158.46
+      },
+      {
+        "mode": "hybrid_rerank + rewrite",
+        "hit@5": 0.891,
+        "mrr": 0.804,
+        "recall@5": 0.88,
+        "p50_ms": 2194.9
+      }
+    ]
+  },
+  "runs": [
+    "2026-12-05 15:19",
+    "2026-12-05 15:39"
+  ]
+}

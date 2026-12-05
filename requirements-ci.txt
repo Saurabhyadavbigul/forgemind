@@ -15,3 +15,4 @@ plotly>=5.20
 pytest>=8.0
 onnxruntime>=1.17        # defect tool
 onnx>=1.15                # defect-tool tests build tiny models
+qdrant-client>=1.20,<2      # optional vector backend (FM_VECTOR_BACKEND=qdrant); tests use in-memory mode

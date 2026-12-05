@@ -107,6 +107,13 @@ class Settings:
     top_k_candidates: int = field(default_factory=lambda: _env_int("FM_TOP_K_CANDIDATES", 30))
     top_k_final: int = field(default_factory=lambda: _env_int("FM_TOP_K_FINAL", 5))
     rrf_k: int = field(default_factory=lambda: _env_int("FM_RRF_K", 60))
+    # Dense vector backend: "numpy" (default, v1 in-memory index) or "qdrant".
+    # Qdrant runs embedded in FM_QDRANT_PATH (one process only) unless FM_QDRANT_URL points to a server.
+    vector_backend: str = field(default_factory=lambda: _env("FM_VECTOR_BACKEND", "numpy").lower())
+    qdrant_url: str = field(default_factory=lambda: _env("FM_QDRANT_URL", "").strip())
+    qdrant_path: Path | None = field(
+        default_factory=lambda: (ROOT / _env("FM_QDRANT_PATH", "")) if _env("FM_QDRANT_PATH", "") else None)
+    qdrant_exact: bool = field(default_factory=lambda: _env_bool("FM_QDRANT_EXACT", True))
     query_rewrite: bool = field(default_factory=lambda: _env_bool("FM_QUERY_REWRITE", True))
     # adaptive rewrite: only call the rewrite LLM when the first retrieval is not confident
     rewrite_below: float = field(default_factory=lambda: _env_float("FM_REWRITE_BELOW", 0.5))
@@ -147,6 +154,10 @@ class Settings:
         default_factory=lambda: ROOT / _env("FM_DEFECT_MODEL", "models/defect_model.onnx")
     )
 
+
+    def qdrant_folder(self) -> Path:
+        """Local-mode Qdrant folder: FM_QDRANT_PATH, else <index_dir>/qdrant (next to dense.npy)."""
+        return self.qdrant_path or self.index_dir / "qdrant"
 
     def min_relevance_for(self, reranker_name: str | None) -> float:
         if self.min_relevance is not None:

@@ -14,7 +14,7 @@ query / defect type / image
    ├─ Answer cache ── exact match on normalised text + mode + defect → answer in ~70 ms, $0
    ├─ Router ── small model (simple) | large model (reasoning / defect)
    ├─ Hinglish / Hindi detection → one cached translation to English for search
-   ├─ Hybrid retrieval: BM25 + bge dense vectors → RRF fusion
+   ├─ Hybrid retrieval: BM25 + bge dense vectors (NumPy default | Qdrant) → RRF fusion
    ├─ Query rewrite (only when the first retrieval is not confident)
    ├─ Cross-encoder rerank of the top 15 → diversity cap → top 5
    ├─ Abstain if rerank confidence < calibrated threshold ("not in the manuals")
@@ -30,7 +30,8 @@ query / defect type / image
 | Cross-encoder rerank on the top 15 fused candidates only | It is the most precise stage and the slowest: **~1.4–1.9 s per question on a laptop CPU**, most of the end-to-end time. `bge-reranker-base` was ~6x slower and no better on the real set ([comparison](docs/RERANKER_COMPARISON.md)). |
 | Structure-aware chunking with contextual headers | Chunks never cross section boundaries; each chunk is prefixed with "title \| section" so short steps stay retrievable. |
 | Diversity cap (max 2 chunks per section) | Stops near-duplicate chunks (e.g. 50 similar log rows) from filling the context. Offline sample set: Hit@5 0.81 → 0.91. Real golden set: no change (0.891 either way). |
-| BM25 as a sparse CSR matrix, dense search with `argpartition` | Query cost O(posting lists) and O(N) top-k instead of a full sort; no vector DB needed below ~10^5 chunks. |
+| BM25 as a sparse CSR matrix, dense search with `argpartition` | Query cost O(posting lists) and O(N) top-k instead of a full sort. |
+| Pluggable vector store: NumPy default, Qdrant optional (`FM_VECTOR_BACKEND`) | Measured, not assumed: NumPy took 0.14 ms per query on the real index and 6.3 ms at 100k vectors. Qdrant took ~1–3 ms embedded and ~16–19 ms as a Docker server, with identical golden_real results. Qdrant is there for metadata filters, one index shared by the API and UI, and larger corpora ([benchmark](docs/RESULTS.md#6-vector-backends-numpy-vs-qdrant-v2-step-2)). |
 | Exact-match answer cache; similarity matching opt-in | Embeddings put opposite questions almost on top of each other ("…while it is energized?" vs "…after it is de-energized?" scored 0.943). Similarity hits are off by default (`FM_SEMANTIC_CACHE`). When on, a hit must also have the same numbers, the same negation/contrast words and ≥ 0.8 word overlap; 17 contrast pairs are tested. |
 | Abstain threshold calibrated per reranker | Rerank scores are not probabilities and differ by model: MiniLM 0.0025, bge-reranker-base 0.0251 (tuned on the real golden set; see the caveats in RESULTS). |
 | Rule-based router | Costs microseconds; an LLM classifier would cost more than it saves. Decisions are logged for later training. |

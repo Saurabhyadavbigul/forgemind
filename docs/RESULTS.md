@@ -182,6 +182,54 @@ golden_real does not regress: its questions are English, are never translated, a
 
 Evidence, including all 25 translations: [`eval/results/hinglish_fix_2026-12-05.json`](../eval/results/hinglish_fix_2026-12-05.json).
 
+## 6. Vector backends: NumPy vs Qdrant (v2, step 2)
+
+The dense search is now pluggable (`FM_VECTOR_BACKEND=numpy|qdrant`). NumPy stays the default. BM25, RRF, the rerank and the abstain rule are the same for both backends. Qdrant holds the same normalised vectors as `dense.npy`, with the DOT distance, so exact Qdrant search returns the NumPy scores. Each point carries `doc`, `section`, `page`, `source_type` and `equipment_type`, so the v2 tools can filter by them; NumPy applies the same filters with a mask.
+
+**Correctness first.** golden_real retrieval was rerun in-process for every mode with the bge embedder, the MiniLM rerank and the offline LLM. It gives **identical** Hit@5, MRR and Recall@5 with NumPy, with Qdrant in-memory and with the Qdrant server in exact mode. The values are the same as section 1: hybrid + rerank 0.891 / 0.804. The offline CI gate also gives identical numbers on v1.0, on v2 with NumPy and on v2 with Qdrant.
+
+**Benchmark** (`python scripts/bench_vector_backends.py`):
+- Setup: CPU-only laptop (Ryzen 5 3550H, 13.9 GB RAM, about 2.4 GB free during the runs), k = 10, single queries after 10 warm-up queries.
+- Real queries: the 56 golden_real questions. Synthetic queries: 200 noisy copies of random rows.
+- Recall@10 is measured against exact NumPy top-10.
+- The Qdrant server is 1.20.3 in Docker Desktop on the same laptop, with default HNSW settings (m 16, ef_construct 100) and no tuning.
+
+| Data | Backend | Build | Process RAM Δ | p50 | p95 | Recall@10 |
+|---|---|---|---|---|---|---|
+| Real, 1,527 × 384 | **NumPy** | 0.0 s | 2 MB | **0.14 ms** | 0.20 ms | 1.0 |
+| | Qdrant in-memory | 1.7 s | 61 MB | 2.8 ms | 3.6 ms | 1.0 |
+| | Qdrant local, NVMe SSD | 9.8 s (reopen 0.14 s) | 67 MB | 1.0 ms | 1.6 ms | 1.0 |
+| | Qdrant local, SATA HDD | **354.9 s** (reopen 0.16 s) | 65 MB | 0.9 ms | 1.1 ms | 1.0 |
+| | Qdrant server, exact | 12.7 s | 59 MB client | 15.9 ms | 18.8 ms | 1.0 |
+| | Qdrant server, HNSW | 8.9 s | 60 MB client | 16.1 ms | 21.5 ms | 1.0 * |
+| Synthetic, 100,000 × 384 | **NumPy** | 0.03 s | 147 MB | **6.3 ms** | 6.6 ms | 1.0 |
+| | Qdrant in-memory | 15.9 s | 375 MB | 97.1 ms | 117.0 ms | 1.0 |
+| | Qdrant local, NVMe SSD | 650.8 s (reopen 33.0 s) | 377 MB | 16.7 ms | 19.0 ms | 1.0 |
+| | Qdrant server, exact | 144.0 s | 64 MB client | 18.8 ms | 35.9 ms | 1.0 |
+| | Qdrant server, HNSW | 136.7 s | 62 MB client | 11.3 ms | 31.4 ms | **0.45** |
+| Synthetic, 1,000,000 × 384 | all | not run | | | | |
+
+\* At 1,527 points the collection is below Qdrant's indexing threshold. That HNSW row is therefore a full scan, not a graph search.
+
+**What the numbers say:**
+- **NumPy is the fastest backend at every size measured here**: 0.14 ms on the real index, 6.3 ms at 100k. No Qdrant mode beat it on latency, so v2 claims no speed gain from Qdrant. It keeps NumPy as the default.
+- **The Qdrant server costs about 15 ms per query** on this laptop even for 1,527 points. That is mostly the HTTP round trip into Docker. Against an end-to-end time dominated by the 1.4–1.9 s rerank, it is small but real.
+- **HNSW on the synthetic set:** p50 is 11.3 ms against 18.8 ms for exact search on the server, but recall@10 is only **0.45** with default settings. Random 384-dim vectors are a worst case for HNSW: only the first neighbour is clearly separated and the other nine are nearly tied. This says nothing about real embeddings, and `hnsw_ef` was not tuned.
+- **Qdrant local mode is slow to build.** qdrant-client writes every point with its own SQLite commit, so build time depends on disk sync latency. The real index took 9.8 s on the NVMe SSD and 354.9 s on the HDD. 100k points took 650.8 s on the SSD and were not run on the HDD; at that rate it would take hours. A built folder reopens in about 0.15 s (1.5k points) and 33 s (100k).
+- **Local mode allows one process.** The API and the UI cannot both open the folder. The second process gets an error that says to run the server: `docker compose --profile qdrant up -d qdrant`, then `FM_QDRANT_URL=http://localhost:6333`.
+- **Why add Qdrant at all:**
+  - metadata filtering at scale (payload indexes on the server);
+  - several processes sharing one index;
+  - a path past what fits in RAM.
+  These benefits are design reasons; this benchmark did not measure them.
+
+**Not measured or not reliable:**
+- **1M vectors were skipped.** By the script's estimate they needed 4.8 GB (NumPy) to 9.1 GB (Qdrant), with about 2.2–2.9 GB free.
+- **Qdrant server memory.** The `docker stats` delta (5–99 MB) did not grow with the data: 100k vectors are 146 MB raw. The server keeps vectors in memory-mapped storage that this method does not count, so the column is left out.
+- **Qdrant in-memory vs local query times.** In-memory was 97 ms at 100k, measured right after inserting; local was 16.7 ms, measured after reopening the folder. Both use the same client search code. The gap was not investigated.
+
+Evidence: [`eval/results/vector_backends_2026-12-05.json`](../eval/results/vector_backends_2026-12-05.json): two runs, the second adding the server rows and the server parity.
+
 ## Conclusion
 
 1. On real manuals, hybrid retrieval with the MiniLM rerank is clearly better than naive dense RAG: Hit@5 rises from 0.826 to 0.891 and MRR from 0.722 to 0.804. The LLM judge rates the answers as well grounded (0.94, unvalidated), and the estimated cost is about $0.025 per 100 queries.
@@ -190,3 +238,4 @@ Evidence, including all 25 translations: [`eval/results/hinglish_fix_2026-12-05.
 4. Latency is dominated by CPU reranking (~1.5–1.9 s) and Groq free-tier rate limits (p95 8.7 s). A GPU or a smaller candidate pool would cut it.
 5. The label for log question d04 is lenient (60 log rows match its section), and c07 (dryer dew point) was refused by the model even though the manual covers it. The post-fix citation rate is still unmeasured because of the daily quota.
 6. **Hinglish:** on the held-out set, the English-only models gave Hit@5 0.45 and refused 19 of 20 answerable questions (section 4). Translating the query first (section 5) raises Hit@5 to 0.75 and abstention accuracy from 0.24 to 0.80, and golden_real does not change. Remaining issues: translation mistakes, and 2 traps now pass the threshold. The held-out set has been inspected, so the next claim needs a fresh test set.
+7. **Vector backends:** Qdrant (in-memory, local or server, exact) returns exactly the NumPy results on golden_real. At 1.5k and 100k vectors NumPy is still the fastest, so it stays the default. Qdrant is there for filters, sharing between processes and larger corpora, not for speed at this size.

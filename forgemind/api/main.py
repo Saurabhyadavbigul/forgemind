@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from forgemind.agent.defect_tool import open_image
 from forgemind.agent.pipeline import ForgeMind
 from forgemind.retrieval.retriever import MODES
+from forgemind.retrieval.vector_store import describe
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -62,6 +63,7 @@ def health() -> dict:
     kb = fm.retriever.kb
     return {"status": "ok", "chunks": len(kb.chunks), "docs_dir": kb.params.get("docs_dir"),
             "skipped_documents": len(kb.skipped), "embedder": fm.embedder.name,
+            "vector_store": describe(fm.retriever.store),
             "reranker": getattr(fm.retriever.reranker, "name", None), "min_relevance": fm.min_relevance,
             "llm": fm.llm.provider, "public_demo": fm.s.public_demo,
             "defect_model": bool(fm.detector and fm.detector.available)}
