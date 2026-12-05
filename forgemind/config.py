@@ -110,6 +110,11 @@ class Settings:
     query_rewrite: bool = field(default_factory=lambda: _env_bool("FM_QUERY_REWRITE", True))
     # adaptive rewrite: only call the rewrite LLM when the first retrieval is not confident
     rewrite_below: float = field(default_factory=lambda: _env_float("FM_REWRITE_BELOW", 0.5))
+    # Hinglish / Hindi questions are translated to English once (small model) before retrieval
+    translate_queries: bool = field(default_factory=lambda: _env_bool("FM_TRANSLATE", True))
+    # optional JSON file for translations (the evaluation uses one so reruns cost no LLM calls)
+    translation_cache: Path | None = field(
+        default_factory=lambda: (Path(_env("FM_TRANSLATION_CACHE", "")) if _env("FM_TRANSLATION_CACHE", "") else None))
 
     # LLM: "auto" = groq when GROQ_API_KEY is set, else the offline extractive stand-in
     llm_provider: str = field(default_factory=lambda: _env("FM_LLM_PROVIDER", "auto"))

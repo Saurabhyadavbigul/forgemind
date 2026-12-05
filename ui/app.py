@@ -112,6 +112,8 @@ with chat_tab:
             stages = [f"{k.replace('_', ' ')} {v:.0f} ms" for k, v in lat.items() if k != "total"]
             if stages:
                 st.caption(" · ".join(stages))
+            if ans.translated_query:
+                st.caption(f"Searched the manuals in English: _{ans.translated_query}_")
             if ans.citations:
                 with st.expander(f"Sources ({len(ans.citations)})"):
                     for c in ans.citations:
@@ -161,7 +163,7 @@ with dash_tab:
                                     title="Latency per request (ms)"), width="stretch")
             c2.plotly_chart(px.histogram(df, x="route", title="Requests by route"), width="stretch")
             stages = pd.DataFrame([json.loads(x) for x in df.stages]).drop(
-                columns=["total", "time_to_first_token"], errors="ignore")
+                columns=["total", "time_to_first_token"], errors="ignore").select_dtypes("number")
             stage_avg = stages.mean().sort_values().rename_axis("stage").reset_index(name="ms")
             c3, c4 = st.columns(2)
             c3.plotly_chart(px.bar(stage_avg, x="ms", y="stage", orientation="h",

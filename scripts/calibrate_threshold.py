@@ -14,8 +14,17 @@ score of the first retrieval pass, the same score the pipeline compares with the
 2. Held-out: abstention accuracy on the held-out set with that fixed threshold. Never tuned on it.
 3. Retrieval on both sets: Hit@k and MRR per mode (dense, hybrid, hybrid_rerank), answerable questions only.
 
-Caveat: in the live pipeline a short question (12 words or fewer) whose first-pass score is low gets
-an LLM rewrite and a second retrieval, which can raise its score. This script measures the first pass.
+Each set is measured twice: "before" searches with the question as written, "after" applies the
+pipeline's language step (Hinglish / Hindi detected -> search with [English translation, original];
+the translation drives the rerank and the abstain score). English questions are not translated, so
+for them before == after. The threshold is chosen on the tuning set's "after" scores and then fixed.
+
+Translations come from eval/reports/translations_cache.json. Missing ones are only fetched from the
+live small model with --allow-live-translation (at most --max-live calls), then saved to that file,
+so reruns cost nothing.
+
+Caveat: in the live pipeline an untranslated question whose first-pass score is low gets an LLM
+rewrite and a second retrieval, which can raise its score. This script measures the first pass.
 """
 from __future__ import annotations
 
@@ -34,6 +43,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 MODES = ("dense", "hybrid", "hybrid_rerank")
+
+
+TRANSLATIONS = ROOT / "eval" / "reports" / "translations_cache.json"
 
 
 def load_golden(path: Path) -> list[dict]:
@@ -85,26 +97,49 @@ def sig(x: float, digits: int = 2) -> float:
 
 
 # --------------------------------------------------------------------------- measurement
-def top_scores(fm, golden: list[dict]) -> list[dict]:
+def queries_for(g: dict, english: dict[str, str | None] | None) -> list[str]:
+    """Search queries for one question: as written (before) or after the pipeline's language step."""
+    tr = (english or {}).get(g["id"])
+    return [tr, g["question"]] if tr else [g["question"]]
+
+
+def top_scores(fm, golden: list[dict], english: dict[str, str | None] | None = None) -> list[dict]:
     out = []
     for g in golden:
-        res = fm.retriever.retrieve([g["question"]], mode="hybrid_rerank")
+        res = fm.retriever.retrieve(queries_for(g, english), mode="hybrid_rerank")
         out.append({"id": g["id"], "answerable": g["answerable"], "score": float(res.confidence or 0.0)})
     return out
 
 
-def retrieval_metrics(fm, golden: list[dict], k: int) -> dict[str, dict]:
+def retrieval_metrics(fm, golden: list[dict], k: int, english: dict[str, str | None] | None = None) -> dict[str, dict]:
     answerable = [g for g in golden if g["answerable"]]
     table = {}
     for mode in MODES:
         hits, rr = [], []
         for g in answerable:
-            items = fm.retriever.retrieve([g["question"]], mode=mode, k=k).items
+            items = fm.retriever.retrieve(queries_for(g, english), mode=mode, k=k).items
             first = next((i for i, r in enumerate(items, 1) if is_relevant(r.chunk, g["relevant"])), None)
             hits.append(1.0 if first else 0.0)
             rr.append(1.0 / first if first else 0.0)
         table[mode] = {f"hit@{k}": round(statistics.mean(hits), 3), "mrr": round(statistics.mean(rr), 3)}
     return table
+
+
+def translations(golden: list[dict], translator, live_budget: list[int]) -> tuple[dict, dict]:
+    """(id -> English or None, {id: language}) using the pipeline's detector and the cached translator."""
+    from forgemind.agent.language import detect_language
+    out, langs = {}, {}
+    for g in golden:
+        lang = detect_language(g["question"])
+        langs[g["id"]] = lang
+        tr = None
+        if lang != "en":
+            tr = translator.cached(g["question"])
+            if tr is None and live_budget[0] > 0:
+                live_budget[0] -= 1
+                tr, _ = translator.translate(g["question"])
+        out[g["id"]] = tr
+    return out, langs
 
 
 def main() -> None:
@@ -113,11 +148,17 @@ def main() -> None:
     ap.add_argument("--heldout", type=Path, default=ROOT / "eval" / "golden_heldout.jsonl")
     ap.add_argument("--k", type=int, default=5)
     ap.add_argument("--bootstrap", type=int, default=1000)
+    ap.add_argument("--translations", type=Path, default=TRANSLATIONS)
+    ap.add_argument("--allow-live-translation", action="store_true",
+                    help="fetch missing translations from the live small model (default: cache only)")
+    ap.add_argument("--max-live", type=int, default=25, help="cap on live translation calls")
     ap.add_argument("--json", type=Path, help="also write the results to this file")
     args = ap.parse_args()
 
+    from forgemind.agent.language import Translator
     from forgemind.agent.pipeline import ForgeMind
     from forgemind.config import get_settings
+    from forgemind.llm.client import OfflineLLM, build_llm
 
     s = get_settings()
     fm = ForgeMind.from_settings(s, track=False)
@@ -126,25 +167,44 @@ def main() -> None:
         sys.exit("No reranker configured: the abstain threshold only applies to hybrid_rerank.")
     tune, held = load_golden(args.tune), load_golden(args.heldout)
 
-    tune_scores = top_scores(fm, tune)
+    if args.allow_live_translation:
+        live_llm = build_llm("groq", s.llm_timeout_s)          # needs GROQ_API_KEY; never printed
+        translator = Translator(live_llm, s.small_model, args.translations)
+    else:
+        translator = Translator(OfflineLLM(), s.small_model, args.translations)   # cache only
+    budget = [args.max_live if args.allow_live_translation else 0]
+    tune_en, tune_lang = translations(tune, translator, budget)
+    held_en, held_lang = translations(held, translator, budget)
+    live_used = (args.max_live - budget[0]) if args.allow_live_translation else 0
+
+    # threshold: chosen on the tuning set as the pipeline sees it (after the language step), then fixed
+    tune_scores = top_scores(fm, tune, tune_en)
     rows = [(r["score"], r["answerable"]) for r in tune_scores]
     t = sig(choose_threshold(rows))
     lo, hi = bootstrap_range(rows, args.bootstrap)
     configured = fm.min_relevance
 
-    held_scores = top_scores(fm, held)
-    held_rows = [(r["score"], r["answerable"]) for r in held_scores]
-
     def errors(scored: list[dict], thr: float) -> dict:
         return {"answerable_refused": [r["id"] for r in scored if r["answerable"] and r["score"] < thr],
                 "unanswerable_answered": [r["id"] for r in scored if not r["answerable"] and r["score"] >= thr]}
 
+    def abstention(scored: list[dict]) -> dict:
+        rws = [(r["score"], r["answerable"]) for r in scored]
+        return {"accuracy_at_chosen": round(accuracy(rws, t), 3), "errors_at_chosen": errors(scored, t),
+                "accuracy_at_configured_default": round(accuracy(rws, configured), 3),
+                "scores": {r["id"]: sig(r["score"], 3) for r in scored}}
+
+    held_before, held_after = top_scores(fm, held), top_scores(fm, held, held_en)
+    count = lambda langs: {l: list(langs.values()).count(l) for l in sorted(set(langs.values()))}   # noqa: E731
+
     result = {
         "reranker": reranker,
         "tune_set": {"file": args.tune.name, "questions": len(tune),
-                     "answerable": sum(g["answerable"] for g in tune)},
+                     "answerable": sum(g["answerable"] for g in tune), "languages": count(tune_lang)},
         "heldout_set": {"file": args.heldout.name, "questions": len(held),
-                        "answerable": sum(g["answerable"] for g in held)},
+                        "answerable": sum(g["answerable"] for g in held), "languages": count(held_lang),
+                        "translated": sum(v is not None for v in held_en.values())},
+        "live_translation_calls": live_used,
         "threshold": {
             "chosen_on_tune_set": t,
             "configured_default": configured,
@@ -153,34 +213,38 @@ def main() -> None:
             "bootstrap_threshold_5_95": [sig(lo), sig(hi)],
             "tune_errors": errors(tune_scores, t),
         },
-        "heldout_abstention": {
-            "accuracy_at_chosen": round(accuracy(held_rows, t), 3),
-            "errors_at_chosen": errors(held_scores, t),
-            "accuracy_at_configured_default": round(accuracy(held_rows, configured), 3),
-            "scores": {r["id"]: sig(r["score"], 3) for r in held_scores},
+        "heldout_abstention": {"before_translation": abstention(held_before),
+                               "after_translation": abstention(held_after)},
+        "retrieval": {
+            args.tune.name: {"before_translation": retrieval_metrics(fm, tune, args.k),
+                             "after_translation": retrieval_metrics(fm, tune, args.k, tune_en)},
+            args.heldout.name: {"before_translation": retrieval_metrics(fm, held, args.k),
+                                "after_translation": retrieval_metrics(fm, held, args.k, held_en)},
         },
-        "retrieval": {args.tune.name: retrieval_metrics(fm, tune, args.k),
-                      args.heldout.name: retrieval_metrics(fm, held, args.k)},
+        "heldout_translations": {g["id"]: held_en[g["id"]] for g in held},
     }
 
-    th, ho = result["threshold"], result["heldout_abstention"]
+    th = result["threshold"]
     print(f"Reranker: {reranker}")
+    print(f"Languages: {args.tune.name} {result['tune_set']['languages']}, "
+          f"{args.heldout.name} {result['heldout_set']['languages']} "
+          f"({result['heldout_set']['translated']} translated, {live_used} live call(s))")
     print(f"\nThreshold tuned on {args.tune.name} ({len(tune)} questions): {t}   (configured default: {configured})")
     print(f"  in-sample accuracy      {th['in_sample_accuracy']}")
     print(f"  leave-one-out accuracy  {th['leave_one_out_accuracy']}")
     print(f"  bootstrap 5-95% range   {th['bootstrap_threshold_5_95'][0]} - {th['bootstrap_threshold_5_95'][1]}")
     print(f"  errors: {th['tune_errors']}")
-    print(f"\nHeld-out {args.heldout.name} ({len(held)} questions), threshold fixed at {t}:")
-    print(f"  abstention accuracy     {ho['accuracy_at_chosen']}")
-    print(f"  errors: {ho['errors_at_chosen']}")
-    print("  top scores: " + ", ".join(f"{k}={v}" for k, v in ho["scores"].items()))
+    for when, ab in result["heldout_abstention"].items():
+        print(f"\nHeld-out abstention {when.replace('_', ' ')}, threshold fixed at {t}: {ab['accuracy_at_chosen']}")
+        print(f"  errors: {ab['errors_at_chosen']}")
     print(f"\nRetrieval (answerable only, k={args.k}, LLM offline)")
-    print(f"  {'set':<22}{'mode':<15}{'hit@' + str(args.k):>8}{'mrr':>8}")
-    for name, table in result["retrieval"].items():
-        for mode, m in table.items():
-            print(f"  {name:<22}{mode:<15}{m[f'hit@{args.k}']:>8}{m['mrr']:>8}")
+    print(f"  {'set':<22}{'mode':<15}{'hit@' + str(args.k) + ' before':>13}{'after':>7}{'mrr before':>12}{'after':>7}")
+    for name, both in result["retrieval"].items():
+        for mode in MODES:
+            b, a = both["before_translation"][mode], both["after_translation"][mode]
+            print(f"  {name:<22}{mode:<15}{b[f'hit@{args.k}']:>13}{a[f'hit@{args.k}']:>7}{b['mrr']:>12}{a['mrr']:>7}")
     if args.json:
-        args.json.write_text(json.dumps(result, indent=2), encoding="utf-8")
+        args.json.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"\nwrote {args.json}")
 
 

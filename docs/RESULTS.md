@@ -135,13 +135,52 @@ Note that `--judge-model` changes the judge, so the new faithfulness number is n
 
 **Abstention with the threshold fixed from golden_real (0.0026; the configured 0.0025 gives the same result):** accuracy **0.24**. All 5 traps are refused, but 19 of 20 answerable questions are refused too. Only h13 is answered.
 
-Why: the MiniLM cross-encoder (ms-marco) and bge-small are English models. On Hinglish, the top rerank score falls to 0.00002–0.003, 10 to 1000 times lower than on English questions, and it overlaps the trap scores (traps 0.00001–0.00003, answerable 0.00002–0.0029). The live pipeline does not fix this. It rewrites a query only when it has 12 words or fewer, and all 20 answerable held-out questions are longer (13–22 words). So an end-to-end run will refuse most of them as well.
+Why: the MiniLM cross-encoder (ms-marco) and bge-small are English models. On Hinglish, the top rerank score falls to 0.00002–0.003, 10 to 1000 times lower than on English questions, and it overlaps the trap scores (traps 0.00001–0.00003, answerable 0.00002–0.0029). At the time of this measurement, the live pipeline did not fix this (section 5 does). It rewrote a query only when it had 12 words or fewer, and all 20 answerable held-out questions are longer (13–22 words). So an end-to-end run would have refused most of them as well.
 
 Evidence: [`eval/results/heldout_calibration_2026-12-05.json`](../eval/results/heldout_calibration_2026-12-05.json). The end-to-end run on this set is still to do. Each golden set has its own checkpoint (`eval/reports/e2e_checkpoint_<set>.jsonl`), so this run does not overwrite a golden_real run:
 
 ```
 python eval/run_eval.py --golden eval/golden_heldout.jsonl --delay 3 --skip-cache-eval --stop-on-quota --judge-model qwen/qwen3.8-27b
 ```
+
+## 5. Hinglish fix
+
+**What changed in the pipeline:**
+- **Language detection (no LLM).** `forgemind/agent/language.py` flags a question as Hinglish or Hindi in two cases: it contains Devanagari, or it has at least 2 romanized Hindi function words (hai, nahi, kya, raha, ke, se, ...) that make up at least 15% of the words, with at least one of them unambiguous. Words that are also English ("me", "to", "do", "hum") count only next to a clearly Hindi word. On all 56 golden_real and 36 sample-set questions it detects **0 false positives**. It flags 25 of 25 held-out questions. The word list and both thresholds were fixed before the detector was run on the held-out set.
+- **Translation.** A detected question is translated once by the small model with the prompt *"Translate this plant maintenance question into precise technical English for searching equipment manuals. Keep numbers, units and equipment names. Output only the question."* The pipeline then:
+  - caches the translation by exact text;
+  - retrieves with `[English, original]`, so the English text drives the rerank and the abstain confidence;
+  - logs the language and the translation in the request stages (hashed on a public demo);
+  - searches with the original question if the translation fails.
+- **Rewrite.** Adaptive rewrite now runs whenever the rerank confidence is below `FM_REWRITE_BELOW`, whatever the question's length. It never runs after a translation.
+- **Answer language.** The answer prompt now asks for a reply in the user's language style (Roman-script Hinglish for a Hinglish question), with technical terms and `[n]` citations kept. The refusal sentence stays in English, because the pipeline detects refusals by that exact sentence.
+
+**Measurement.** `python scripts/calibrate_threshold.py --json ...` was run with the LLM offline. Only the 25 held-out translations were live Groq calls (`openai/gpt-oss-20b`). They are stored in `eval/reports/translations_cache.json`, so reruns make no calls. No threshold or parameter was tuned on the held-out set. The abstain threshold is still the one chosen on golden_real (0.0026; the configured 0.0025 gives identical results).
+
+| Set / mode | Hit@5 before | Hit@5 after | MRR before | MRR after |
+|---|---|---|---|---|
+| heldout, dense | 0.35 | **0.70** | 0.204 | **0.472** |
+| heldout, hybrid | 0.35 | **0.60** | 0.235 | **0.400** |
+| heldout, hybrid + rerank | 0.45 | **0.75** | 0.333 | **0.512** |
+| golden_real, dense | 0.826 | 0.826 | 0.722 | 0.722 |
+| golden_real, hybrid | 0.848 | 0.848 | 0.697 | 0.697 |
+| golden_real, hybrid + rerank | 0.891 | 0.891 | 0.804 | 0.804 |
+
+| Held-out abstention, fixed threshold | Before | After |
+|---|---|---|
+| Accuracy | 0.24 | **0.80** |
+| Answerable wrongly refused | 19 / 20 | 3 / 20 (h07, h14, h19) |
+| Traps wrongly answered | 0 / 5 | 2 / 5 (h23 car AC gas, h24 laptop fan) |
+
+golden_real does not regress: its questions are English, are never translated, and every number is identical.
+
+**Honest notes:**
+- **The held-out set has now been looked at.** Before this fix its questions, labels, retrieval failures and translations were all inspected. No parameter was fitted to it, but it is no longer a clean test set. Final claims need a fresh, untouched set written the same way.
+- **Translation errors remain.** h16 *"pressure kam aa raha"* (pressure is low) became *"If the pressure is high"*. h03 *"chhoti lagwayein"* (fit a smaller motor) became *"throttled or otherwise limited"*. Retrieval for h03 still found the right section.
+- **Traps.** Two traps now pass the threshold after translation: car AC gas at 0.0040 and laptop fan at 0.0029. Like the English traps t01 and t06, they rely on the model refusing.
+- **Cost.** A Hinglish question costs one extra small-model call; a repeated text costs nothing. Without the 12-word limit, more low-confidence English questions now get a rewrite call too. The numbers above measure only the first retrieval pass, so the end-to-end runs must be repeated to see the full effect.
+
+Evidence, including all 25 translations: [`eval/results/hinglish_fix_2026-12-05.json`](../eval/results/hinglish_fix_2026-12-05.json).
 
 ## Conclusion
 
@@ -150,4 +189,4 @@ python eval/run_eval.py --golden eval/golden_heldout.jsonl --delay 3 --skip-cach
 3. The threshold of 0.0025 was tuned on the same 56 questions it is reported on, and the margins are thin (o06 at 0.00063 is refused). Leave-one-out accuracy is 0.893, not 0.946. The set was written by an LLM that had read the chunks.
 4. Latency is dominated by CPU reranking (~1.5–1.9 s) and Groq free-tier rate limits (p95 8.7 s). A GPU or a smaller candidate pool would cut it.
 5. The label for log question d04 is lenient (60 log rows match its section), and c07 (dryer dew point) was refused by the model even though the manual covers it. The post-fix citation rate is still unmeasured because of the daily quota.
-6. **The held-out Hinglish set shows the real gap** (section 4): Hit@5 0.45 instead of 0.891, and the fixed threshold refuses 19 of 20 answerable questions. The English-only reranker and the 12-word limit on query rewrite are the cause. Likely fixes are translating or rewriting non-English queries before retrieval, or using a multilingual reranker. Any fix must be measured again on this set, without tuning the threshold on it.
+6. **Hinglish:** on the held-out set, the English-only models gave Hit@5 0.45 and refused 19 of 20 answerable questions (section 4). Translating the query first (section 5) raises Hit@5 to 0.75 and abstention accuracy from 0.24 to 0.80, and golden_real does not change. Remaining issues: translation mistakes, and 2 traps now pass the threshold. The held-out set has been inspected, so the next claim needs a fresh test set.

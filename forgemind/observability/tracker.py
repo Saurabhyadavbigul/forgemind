@@ -60,9 +60,15 @@ class Tracker:
     def log(self, answer: Answer, confidence: float | None) -> str:
         rid = uuid.uuid4().hex[:12]
         query = hash_query(answer.query) if self.hash_queries else answer.query[:500]
+        # stages: per-stage timings plus the detected language and the search translation
+        # (the translation reveals the question, so it is hashed like the query on a public demo)
+        stages: dict = {**answer.latency_ms, "language": answer.language}
+        if answer.translated_query:
+            stages["translated_query"] = (hash_query(answer.translated_query) if self.hash_queries
+                                          else answer.translated_query[:500])
         row = (
             rid, time.time(), query, answer.route, answer.usage.model, int(answer.cache_hit),
-            answer.latency_ms.get("total", 0.0), json.dumps(answer.latency_ms),
+            answer.latency_ms.get("total", 0.0), json.dumps(stages, ensure_ascii=False),
             answer.usage.prompt_tokens, answer.usage.completion_tokens, answer.usage.cost_usd,
             confidence, len(answer.citations), (answer.defect or {}).get("label"), None,
         )

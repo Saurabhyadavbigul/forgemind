@@ -49,6 +49,8 @@ class Answer:
     latency_ms: dict[str, float] = field(default_factory=dict)   # per stage
     cache_hit: bool = False
     rewritten_query: str | None = None
+    language: str = "en"               # "en" | "hinglish" | "hi" (detected from the question)
+    translated_query: str | None = None   # English text used for retrieval, if translated
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

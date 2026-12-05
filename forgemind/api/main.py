@@ -84,7 +84,7 @@ def ask(req: AskRequest) -> dict:
 
 @app.post("/ask/stream")
 def ask_stream(req: AskRequest) -> StreamingResponse:
-    """Server-Sent Events: route, sources, token..., done."""
+    """Server-Sent Events: route, language, sources, token..., done."""
     _check_mode(req.mode)      # validate before the 200 response starts streaming
 
     def gen():

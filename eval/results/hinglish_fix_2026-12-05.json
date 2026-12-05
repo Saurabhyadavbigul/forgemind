@@ -1,0 +1,228 @@
+{
+  "reranker": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+  "tune_set": {
+    "file": "golden_real.jsonl",
+    "questions": 56,
+    "answerable": 46,
+    "languages": {
+      "en": 56
+    }
+  },
+  "heldout_set": {
+    "file": "golden_heldout.jsonl",
+    "questions": 25,
+    "answerable": 20,
+    "languages": {
+      "hinglish": 25
+    },
+    "translated": 25
+  },
+  "live_translation_calls": 25,
+  "threshold": {
+    "chosen_on_tune_set": 0.0026,
+    "configured_default": 0.0025,
+    "in_sample_accuracy": 0.946,
+    "leave_one_out_accuracy": 0.893,
+    "bootstrap_threshold_5_95": [
+      0.00011,
+      0.0076
+    ],
+    "tune_errors": {
+      "answerable_refused": [
+        "o06"
+      ],
+      "unanswerable_answered": [
+        "t01",
+        "t06"
+      ]
+    }
+  },
+  "heldout_abstention": {
+    "before_translation": {
+      "accuracy_at_chosen": 0.24,
+      "errors_at_chosen": {
+        "answerable_refused": [
+          "h01",
+          "h02",
+          "h03",
+          "h04",
+          "h05",
+          "h06",
+          "h07",
+          "h08",
+          "h09",
+          "h10",
+          "h11",
+          "h12",
+          "h14",
+          "h15",
+          "h16",
+          "h17",
+          "h18",
+          "h19",
+          "h20"
+        ],
+        "unanswerable_answered": []
+      },
+      "accuracy_at_configured_default": 0.24,
+      "scores": {
+        "h01": 0.000923,
+        "h02": 0.00137,
+        "h03": 0.000501,
+        "h04": 0.00075,
+        "h05": 3.14e-05,
+        "h06": 0.000687,
+        "h07": 3.06e-05,
+        "h08": 0.00162,
+        "h09": 1.8e-05,
+        "h10": 0.00205,
+        "h11": 0.000101,
+        "h12": 0.000463,
+        "h13": 0.00285,
+        "h14": 8.58e-05,
+        "h15": 0.000367,
+        "h16": 0.000921,
+        "h17": 0.000742,
+        "h18": 0.000471,
+        "h19": 3.68e-05,
+        "h20": 0.00074,
+        "h21": 3.4e-05,
+        "h22": 2.47e-05,
+        "h23": 1.4e-05,
+        "h24": 2.15e-05,
+        "h25": 1.24e-05
+      }
+    },
+    "after_translation": {
+      "accuracy_at_chosen": 0.8,
+      "errors_at_chosen": {
+        "answerable_refused": [
+          "h07",
+          "h14",
+          "h19"
+        ],
+        "unanswerable_answered": [
+          "h23",
+          "h24"
+        ]
+      },
+      "accuracy_at_configured_default": 0.8,
+      "scores": {
+        "h01": 0.0992,
+        "h02": 0.802,
+        "h03": 0.271,
+        "h04": 0.888,
+        "h05": 0.22,
+        "h06": 0.996,
+        "h07": 0.0013,
+        "h08": 0.0418,
+        "h09": 0.454,
+        "h10": 0.556,
+        "h11": 0.922,
+        "h12": 0.0192,
+        "h13": 0.634,
+        "h14": 0.000586,
+        "h15": 0.0331,
+        "h16": 0.119,
+        "h17": 0.448,
+        "h18": 0.894,
+        "h19": 5.51e-05,
+        "h20": 0.994,
+        "h21": 0.000385,
+        "h22": 0.00061,
+        "h23": 0.00402,
+        "h24": 0.00294,
+        "h25": 8.54e-05
+      }
+    }
+  },
+  "retrieval": {
+    "golden_real.jsonl": {
+      "before_translation": {
+        "dense": {
+          "hit@5": 0.826,
+          "mrr": 0.722
+        },
+        "hybrid": {
+          "hit@5": 0.848,
+          "mrr": 0.697
+        },
+        "hybrid_rerank": {
+          "hit@5": 0.891,
+          "mrr": 0.804
+        }
+      },
+      "after_translation": {
+        "dense": {
+          "hit@5": 0.826,
+          "mrr": 0.722
+        },
+        "hybrid": {
+          "hit@5": 0.848,
+          "mrr": 0.697
+        },
+        "hybrid_rerank": {
+          "hit@5": 0.891,
+          "mrr": 0.804
+        }
+      }
+    },
+    "golden_heldout.jsonl": {
+      "before_translation": {
+        "dense": {
+          "hit@5": 0.35,
+          "mrr": 0.204
+        },
+        "hybrid": {
+          "hit@5": 0.35,
+          "mrr": 0.235
+        },
+        "hybrid_rerank": {
+          "hit@5": 0.45,
+          "mrr": 0.333
+        }
+      },
+      "after_translation": {
+        "dense": {
+          "hit@5": 0.7,
+          "mrr": 0.472
+        },
+        "hybrid": {
+          "hit@5": 0.6,
+          "mrr": 0.4
+        },
+        "hybrid_rerank": {
+          "hit@5": 0.75,
+          "mrr": 0.512
+        }
+      }
+    }
+  },
+  "heldout_translations": {
+    "h01": "ID fan motor is drawing 4–5 A, higher than the nameplate rating, and the body is overheating. What should I check first?",
+    "h02": "Motor has burned out three times; the engineer recommends rewinding. Is it better to purchase a new motor or to rewind the existing one?",
+    "h03": "A 75 kW motor is installed, but the actual load is only about 30–35 kW. Should the motor be allowed to run continuously, or should it be throttled or otherwise limited?",
+    "h04": "Will installing a VFD on the cooling tower pump actually reduce electricity consumption, or will it merely increase costs?",
+    "h05": "PF is approximately 0.7, resulting in a penalty on the electricity bill. What can be done from the motor side?",
+    "h06": "In a three‑phase system, the voltage is not balanced; one phase is slightly lower. Will this affect the motor?",
+    "h07": "Is it acceptable for the operator to partially close the delivery valve during flow operation, and what are the long‑term implications?",
+    "h08": "Pump is making a grinding, stone‑like noise and the pressure gauge needle is fluctuating.",
+    "h09": "If the pump's RPM is reduced slightly, what approximate change in power consumption will result?",
+    "h10": "Is the pump's bypass line, which has remained open for an entire year, causing any damage?",
+    "h11": "It appears the pump was oversized by the designers; how can we confirm this?",
+    "h12": "Why is the compressor at full load not achieving 5 bar on the shop floor?",
+    "h13": "Why does the compressor continue to cycle on and off during nighttime shutdown of the plant, and where is the air being exhausted?",
+    "h14": "There appears to be significant leakage in the line. How can it be located and what is the monetary damage?",
+    "h15": "Is it necessary to prevent compressed air from blowing debris onto clothing and the floor?",
+    "h16": "If the pressure is high, should the compressor setting be adjusted from 7 to 8 bar? Any issues?",
+    "h17": "Why are receiver tanks installed, and what problems arise from using a smaller tank?",
+    "h18": "How do I hand over the lock on the machine during a shift change?",
+    "h19": "On a single conveyor, 4–5 fitters are working simultaneously. Will each fitter apply their own lock?",
+    "h20": "On the coil, a long straight line appears in the rolling direction; what could be causing this?",
+    "h21": "The bike’s engine is overheating and the coolant level is dropping.",
+    "h22": "The compressor of the household refrigerator keeps tripping repeatedly.",
+    "h23": "How do you refill refrigerant in a car's air conditioning system, and what is the associated cost?",
+    "h24": "Laptop fan is producing excessive noise; what steps should I take to resolve this issue?",
+    "h25": "Why is the battery of the DG set not charging?"
+  }
+}

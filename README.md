@@ -13,6 +13,7 @@ query / defect type / image
    ├─ Defect tool (optional ONNX model; manual defect pick when no model is loaded) → SOP query
    ├─ Answer cache ── exact match on normalised text + mode + defect → answer in ~70 ms, $0
    ├─ Router ── small model (simple) | large model (reasoning / defect)
+   ├─ Hinglish / Hindi detection → one cached translation to English for search
    ├─ Hybrid retrieval: BM25 + bge dense vectors → RRF fusion
    ├─ Query rewrite (only when the first retrieval is not confident)
    ├─ Cross-encoder rerank of the top 15 → diversity cap → top 5
@@ -55,7 +56,7 @@ Caveats:
 - p95 includes free-tier rate-limit retries.
 - Abstention accuracy is 0.929. The threshold was tuned on these same questions; leave-one-out accuracy is 0.893.
 - The questions were written by an LLM assistant that had read the chunks (45% of a question's content words appear in its gold chunk).
-- **Held-out check:** on 25 Hinglish plant-floor questions written without access to the indexed text, hybrid + rerank Hit@5 drops to 0.45 (MRR 0.333), and with the fixed threshold 19 of 20 answerable questions are refused (abstention accuracy 0.24). The English-only reranker does not handle Hinglish yet. See [docs/RESULTS.md](docs/RESULTS.md#4-held-out-set-hinglish-plant-floor-questions).
+- **Held-out check:** 25 Hinglish plant-floor questions were written without access to the indexed text. With the English-only models, hybrid + rerank Hit@5 was 0.45, and 19 of 20 answerable questions were refused. The pipeline now translates Hinglish or Hindi questions before retrieval: Hit@5 rises to 0.75 and abstention accuracy from 0.24 to 0.80, with no change on the English set. This set has now been inspected, so final claims need a fresh one. See [docs/RESULTS.md](docs/RESULTS.md#5-hinglish-fix).
 
 ## Quick start
 

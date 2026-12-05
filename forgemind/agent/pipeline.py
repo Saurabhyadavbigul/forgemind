@@ -1,7 +1,8 @@
 """ForgeMind orchestration.
 
     input guardrail -> defect tool (if image) -> answer cache -> demo budget -> router
-    -> query rewrite (short/vague queries only) -> hybrid retrieval + rerank
+    -> language detection + translation (Hinglish / Hindi) -> hybrid retrieval + rerank
+    -> query rewrite (low confidence only)
     -> abstain if low confidence -> LLM answer (streamed) -> citation check
     -> cache + metrics
 
@@ -19,6 +20,7 @@ from typing import Any, Iterator
 from forgemind.agent.cache import SemanticCache
 from forgemind.agent.defect_tool import DefectDetector, DefectResult, defect_query
 from forgemind.agent.guardrails import ABSTAIN_TEXT, check_input, validate_citations
+from forgemind.agent.language import Translator, detect_language
 from forgemind.agent.limits import DailyLimiter
 from forgemind.agent.router import Route, route_query
 from forgemind.config import Settings, get_settings
@@ -50,6 +52,8 @@ class ForgeMind:
         self.tracker = tracker
         # public demo: one shared LLM key, so LLM-backed requests per day are capped
         self.limiter = DailyLimiter(settings.demo_max_requests_per_day) if settings.public_demo else None
+        self.translator = (Translator(llm, lambda: self.model_for("small"), settings.translation_cache)
+                           if settings.translate_queries else None)
 
     # ------------------------------------------------------------------ factory
     @classmethod
@@ -176,16 +180,32 @@ class ForgeMind:
         route: Route = route_query(query, has_image=image is not None or defect is not None)
         yield {"type": "route", "tier": route.tier, "reason": route.reason}
 
-        # 5. retrieve with the original query ---------------------------------
+        # 5. language: the embedder and reranker are English models, so a Hinglish / Hindi
+        # question is translated once (small model, cached by exact text) before retrieval
         rewritten = None
         usage_total = Usage(model=self.model_for(route.tier))
+        language, english = detect_language(query), None
+        if language != "en" and self.translator is not None:
+            t = time.perf_counter()
+            english, u = self.translator.translate(query)
+            if u:
+                usage_total.prompt_tokens += u.prompt_tokens
+                usage_total.completion_tokens += u.completion_tokens
+                usage_total.cost_usd += u.cost_usd
+            lap("translate", t)
+            log.info("language %s, translated for search: %r", language, english)
+        yield {"type": "language", "language": language, "translated_query": english}
+
+        # 6. retrieve: [English translation, original] when translated. The first query drives
+        # the rerank, so the rerank and the abstain confidence use the English text.
         scores: dict[int, float] = {}            # rerank scores, reused if we retrieve again
-        result = self.retriever.retrieve([query], mode=mode, rerank_cache=scores)
+        result = self.retriever.retrieve(self.search_queries(query, english), mode=mode, rerank_cache=scores)
         timings.update(result.timings)
 
-        # 6. adaptive query rewrite: only when retrieval is not confident ------
+        # 7. adaptive query rewrite: only when retrieval is not confident, at any length.
+        # Never after a translation (that already was the LLM's best search text).
         # (needs the rerank confidence, so it applies to hybrid_rerank mode only)
-        if (self.s.query_rewrite and defect is None and len(query.split()) <= 12
+        if (self.s.query_rewrite and defect is None and english is None
                 and result.confidence is not None and result.confidence < self.s.rewrite_below):
             first_conf = result.confidence
             t = time.perf_counter()
@@ -215,20 +235,21 @@ class ForgeMind:
                      for i, r in enumerate(result.items, start=1)]
         yield {"type": "sources", "citations": citations, "confidence": result.confidence}
 
-        # 7. abstain when the manuals do not cover the question ---------------
+        # 8. abstain when the manuals do not cover the question ---------------
         # Only the reranker gives a usable confidence score, so abstaining happens in
         # hybrid_rerank (production) mode. dense / sparse / hybrid are ablation
         # baselines and intentionally have no abstain step (confidence is None).
         if result.confidence is not None and result.confidence < self.min_relevance:
             ans = Answer(query=query, text=ABSTAIN_TEXT, route="abstain", defect=defect_dict,
-                         rewritten_query=rewritten, usage=usage_total)
+                         rewritten_query=rewritten, usage=usage_total, language=language,
+                         translated_query=english)
             yield {"type": "token", "text": ABSTAIN_TEXT}
             yield from self._finish(ans, t0, timings, result.confidence)
             return
 
-        # 8. generate (stream), falling back to the small model, then to sources only
+        # 9. generate (stream), falling back to the small model, then to sources only
         t = time.perf_counter()
-        messages = prompts.answer_messages(query, result.items, defect.label if defect else None)
+        messages = prompts.answer_messages(query, result.items, defect.label if defect else None, english)
         parts: list[str] = []
         tiers = [route.tier] + (["small"] if route.tier == "large" else [])
         gen_usage, first_token_at = None, None
@@ -264,21 +285,27 @@ class ForgeMind:
             usage_total.completion_tokens += gen_usage.completion_tokens
             usage_total.cost_usd += gen_usage.cost_usd
 
-        # 9. citation check --------------------------------------------------
+        # 10. citation check --------------------------------------------------
         text, cited, grounded = validate_citations("".join(parts), len(result.items))
         if text.strip().startswith(ABSTAIN_TEXT[:30]):
             route = Route("abstain", "model found no answer in context")
         used = [c for c in citations if c["n"] in cited]
         ans = Answer(query=query, text=text, citations=used or citations, route=route.tier,
-                     defect=defect_dict, usage=usage_total, rewritten_query=rewritten)
+                     defect=defect_dict, usage=usage_total, rewritten_query=rewritten,
+                     language=language, translated_query=english)
         if not grounded:
             ans.text += "\n\n(Warning: this answer has no citation; verify against the manuals.)"
 
-        # 10. cache only good, grounded answers -----------------------------
+        # 11. cache only good, grounded answers -----------------------------
         if use_cache and self.cache is not None and grounded and ans.route != "abstain":
             self.cache.put(query, qvec, ans, scope=cache_scope)
 
         yield from self._finish(ans, t0, timings, result.confidence)
+
+    @staticmethod
+    def search_queries(query: str, english: str | None) -> list[str]:
+        """Queries for retrieval: the English translation first (it drives the rerank), then the original."""
+        return [english, query] if english else [query]
 
     @property
     def min_relevance(self) -> float:
