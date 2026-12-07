@@ -10,6 +10,8 @@ from forgemind.tools.schemas import AnswerInput, AnswerOutput
 
 def answer_from_manuals(ctx: ToolContext, inp: AnswerInput) -> AnswerOutput:
     ans = ctx.fm.ask(inp.question, use_cache=True)
+    if ans.usage.prompt_tokens or ans.usage.completion_tokens:
+        ctx.llm_usage.append(ans.usage)
     by_id = {c.chunk_id: c for c in ctx.fm.retriever.kb.chunks}
     passages, renumber = [], {}
     for c in ans.citations:

@@ -16,7 +16,9 @@ def search_manuals(ctx: ToolContext, inp: SearchManualsInput) -> SearchManualsOu
     fm = ctx.fm
     language, english = detect_language(inp.query), None
     if language != "en" and fm.translator is not None:
-        english, _ = fm.translator.translate(inp.query)      # cached; falls back to None on failure
+        english, usage = fm.translator.translate(inp.query)  # cached; falls back to None on failure
+        if usage is not None:                                 # a real LLM call (not a cache hit)
+            ctx.llm_usage.append(usage)
     queries = fm.search_queries(inp.query, english)
     filters = {k: v for k, v in (("source_type", inp.source_type), ("equipment_type", inp.equipment_type)) if v}
     result = fm.retriever.retrieve(queries, mode="hybrid_rerank", k=inp.k, filters=filters or None)

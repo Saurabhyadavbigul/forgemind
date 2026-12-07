@@ -15,7 +15,7 @@ import logging
 import os
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Iterator, Protocol
 
 import httpx
@@ -39,11 +39,38 @@ class StreamEvent:
     usage: Usage | None = None     # set on the final event only
 
 
+@dataclass(slots=True)
+class ToolCall:
+    id: str
+    name: str
+    arguments: str                 # raw JSON text as the model produced it (may be invalid)
+
+
+@dataclass(slots=True)
+class ChatTurn:
+    """One non-streamed assistant turn: text and/or tool calls (OpenAI chat format)."""
+    content: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    usage: Usage = field(default_factory=Usage)
+
+    def message(self) -> dict:
+        msg: dict = {"role": "assistant", "content": self.content or ""}
+        if self.tool_calls:
+            msg["tool_calls"] = [{"id": c.id, "type": "function",
+                                  "function": {"name": c.name, "arguments": c.arguments}} for c in self.tool_calls]
+        return msg
+
+
 class LLM(Protocol):
     provider: str
 
     def stream(self, messages: list[dict], model: str, max_tokens: int = 600,
                temperature: float = 0.1) -> Iterator[StreamEvent]: ...
+
+
+def _content_tokens(messages: list[dict]) -> int:
+    return sum(estimate_tokens(m.get("content") or "") + estimate_tokens(json.dumps(m.get("tool_calls", "")))
+               for m in messages)
 
 
 def complete(llm: LLM, messages: list[dict], model: str, max_tokens: int = 600,
@@ -164,12 +191,52 @@ class OpenAICompatClient:
             except Exception as exc:  # bad JSON in the stream, unexpected payload, ...
                 raise LLMError(f"{self.provider} returned an invalid response: {exc!r}") from exc
 
+    def chat(self, messages: list[dict], model: str, tools: list[dict] | None = None, max_tokens: int = 800,
+             temperature: float = 0.1) -> ChatTurn:
+        """One non-streamed call, optionally with tools. One tool call per turn (parallel_tool_calls=false:
+        gpt-oss on Groq does not support parallel calls). Same retry / quota handling as stream()."""
+        body: dict = {"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature}
+        if tools:
+            body.update(tools=tools, tool_choice="auto", parallel_tool_calls=False)
+        if "gpt-oss" in model:
+            body["reasoning_effort"] = "low"
+            body["max_tokens"] = max(max_tokens, 1024)
+            if self.provider == "groq":
+                body["include_reasoning"] = False
+        for attempt in range(self.max_retries + 1):
+            try:
+                resp = self.http.post("/chat/completions", json=body)
+                if resp.status_code == 429 and is_daily_quota_error(resp.text):
+                    raise QuotaExceeded(f"{self.provider} 429 daily quota: {resp.text[:300]}")
+                if resp.status_code in self.RETRY_STATUS and attempt < self.max_retries:
+                    raise _Retryable(f"HTTP {resp.status_code}", _retry_after(resp))
+                if resp.status_code >= 400:
+                    raise LLMError(f"{self.provider} {resp.status_code}: {resp.text[:300]}")
+                data = resp.json()
+                msg = data["choices"][0]["message"]
+                calls = [ToolCall(c.get("id") or f"call_{i}", c["function"]["name"], c["function"].get("arguments") or "{}")
+                         for i, c in enumerate(msg.get("tool_calls") or [])]
+                text = msg.get("content") or ""
+                return ChatTurn(text, calls, self._usage(model, messages, text, data.get("usage")))
+            except LLMError:
+                raise
+            except (_Retryable, httpx.TimeoutException, httpx.TransportError) as exc:
+                if attempt >= self.max_retries:
+                    raise LLMError(f"{self.provider} request failed: {exc}") from exc
+                wait = getattr(exc, "retry_after", None)
+                wait = min(wait if wait is not None else 0.5 * 2 ** attempt, self.MAX_RETRY_WAIT_S)
+                log.warning("LLM call failed (%s), retrying in %.1fs", exc, wait)
+                time.sleep(wait)
+            except Exception as exc:  # bad JSON, missing fields
+                raise LLMError(f"{self.provider} returned an invalid response: {exc!r}") from exc
+        raise LLMError(f"{self.provider} request failed")      # pragma: no cover
+
     @staticmethod
     def _usage(model: str, messages: list[dict], text: str, raw: dict | None) -> Usage:
         if raw:
             p, c = int(raw.get("prompt_tokens", 0)), int(raw.get("completion_tokens", 0))
         else:
-            p = sum(estimate_tokens(m["content"]) for m in messages)
+            p = _content_tokens(messages)
             c = estimate_tokens(text)
         return Usage(model=model, prompt_tokens=p, completion_tokens=c, cost_usd=cost_usd(model, p, c))
 
@@ -183,6 +250,9 @@ _SYNONYMS = {
     "slipping": "slippage", "crack": "crazing cracks", "cracks": "crazing",
     "trip": "overload relay trip", "tripping": "overload relay trip",
 }
+
+
+_OFFLINE_PROBLEM = re.compile(r"Problem: (.*?)(?:\n|$)(?:.*?English translation[^:]*: (.*?)(?:\n|$))?", re.S)
 
 
 class OfflineLLM:
@@ -204,6 +274,30 @@ class OfflineLLM:
             yield StreamEvent(token=word)
         p = sum(estimate_tokens(m["content"]) for m in messages)
         yield StreamEvent(usage=Usage(model=self.MODEL, prompt_tokens=p, completion_tokens=estimate_tokens(text)))
+
+    def chat(self, messages: list[dict], model: str, tools: list[dict] | None = None, max_tokens: int = 800,
+             temperature: float = 0.1) -> ChatTurn:
+        """Scripted stand-in for the agent, so the graph runs in CI without a key: search once with the
+        problem text, then answer extractively from the numbered evidence. It never drafts work orders."""
+        names = {t["function"]["name"] for t in tools or []}
+        tool_msgs = [m for m in messages if m.get("role") == "tool"]
+        if "search_manuals" in names and not tool_msgs:
+            problem = _OFFLINE_PROBLEM.search(messages[-1].get("content") or "")
+            query = (problem.group(2) or problem.group(1)).strip()[:300] if problem else "maintenance"
+            turn = ChatTurn("", [ToolCall("offline_1", "search_manuals", json.dumps({"query": query, "k": 5}))])
+        else:
+            evidence = []
+            for m in tool_msgs:
+                try:
+                    out = json.loads(m["content"]).get("output") or {}
+                except (ValueError, AttributeError):
+                    continue
+                evidence += [f"[{p['n']}] ({p['citation']})\n{p['text']}" for p in out.get("passages", [])]
+            question = messages[1].get("content", "") if len(messages) > 1 else ""
+            turn = ChatTurn(self._answer("Context:\n" + "\n\n".join(evidence) + "\n\nQuestion: " + question))
+        turn.usage = Usage(model=self.MODEL, prompt_tokens=_content_tokens(messages),
+                           completion_tokens=estimate_tokens(turn.content or json.dumps(turn.message())))
+        return turn
 
     @staticmethod
     def _rewrite(q: str) -> str:

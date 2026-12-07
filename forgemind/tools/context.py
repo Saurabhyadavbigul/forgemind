@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from forgemind.retrieval.vector_store import chunk_payload
-from forgemind.schemas import Chunk
+from forgemind.schemas import Chunk, Usage
 from forgemind.tools.schemas import Passage
 
 if TYPE_CHECKING:          # pragma: no cover
@@ -31,6 +31,7 @@ class ToolContext:
     language: str = "en"                                  # language of the user's original request
     evidence: dict[str, Passage] = field(default_factory=dict)   # chunk_id -> passage, in first-seen order
     chunks: dict[str, Chunk] = field(default_factory=dict)
+    llm_usage: list[Usage] = field(default_factory=list)          # LLM calls made inside tools (translation)
 
     def add_evidence(self, chunk: Chunk, score: float) -> Passage:
         if chunk.chunk_id in self.evidence:

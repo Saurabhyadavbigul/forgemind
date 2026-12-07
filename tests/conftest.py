@@ -27,7 +27,8 @@ def settings(tmp_path_factory):
     get_settings.cache_clear()
     return replace(get_settings(), docs_dir=ROOT / "data" / "sample_docs", index_dir=tmp / "index",
                    metrics_db=tmp / "metrics.sqlite", embedder="hashing", reranker="lexical",
-                   llm_provider="offline")
+                   llm_provider="offline", work_orders_db=tmp / "work_orders.sqlite",
+                   agent_db=tmp / "agent_sessions.sqlite")
 
 
 @pytest.fixture(scope="session")

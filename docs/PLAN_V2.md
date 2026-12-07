@@ -403,6 +403,35 @@ When `FM_PUBLIC_DEMO=true`: `/work_orders` is limited to the current session's t
   - LangGraph API churn: pin 1.2.25 and keep graph code in one module.
 - **Live calls: ≤ 40 chat calls** (10 runs × ≤ 4).
 
+- **As built, step 4a, offline only** (2026-12-07). No live LLM calls were made.
+  - **Graph:** `intake → agent ⇄ tools | clarify → finalize → await_decision`, plus `fallback`.
+    - Each agent turn is one LLM call that does one of three things: call one tool, call `ask_user` (at most 2, via `interrupt`), or answer.
+    - A drafted work order stops at `await_decision`, another `interrupt`. Only `POST /agent/{id}/decide`, from a human, resumes it.
+  - **Limits per session:**
+    - 5 LLM calls, counting translations inside tools;
+    - 4 tool calls and 2 searches;
+    - 2 clarifying questions;
+    - 20k tokens.
+    - A third search returns a tool error and the agent continues. Any other exceeded limit, or an LLM error, falls back to the v1 `/ask` pipeline; a drafted work order still waits for the human.
+  - **Answer check** (`keep_cited`), applied in code:
+    - citations to evidence not returned in this session are removed;
+    - list items and sentences without a valid citation are dropped and reported in `dropped`;
+    - an answer with no valid citation becomes the v1 refusal;
+    - v1's abstain rule also applies: if every search scored below the calibrated threshold and no log row matched, the answer is a refusal.
+  - **Sessions:**
+    - LangGraph `SqliteSaver` (`langgraph-checkpoint-sqlite` 3.1.3, a new dependency), file `FM_AGENT_DB`. Sessions survive a restart.
+    - On a public demo, `InMemorySaver` is used instead, so no question text is written to disk.
+    - Each `/agent/start` and each `/reply` takes one unit of the `/ask` daily demo limiter. When the limit is reached, start returns `limited` and reply returns 429.
+  - **API:**
+    - `POST /agent/start`
+    - `POST /agent/{id}/reply`
+    - `GET /agent/{id}`
+    - `POST /agent/{id}/decide` (requires `confirmed_by`)
+    - `GET /agent/{id}/work_order.json` and `GET /agent/{id}/work_order.pdf`
+  - **LLM client:** `chat()` makes non-streamed tool calls with `parallel_tool_calls=false` and the same retry and quota handling as `stream()`. `OfflineLLM.chat` is a scripted stand-in (search once, then answer extractively), so the graph runs in CI.
+  - **Known limit:** near-domain traps that pass the threshold, such as car engine oil (MiniLM 0.0063 > 0.0025), are answered unless the model refuses. This is the same as v1.
+  - **Live smoke:** `python scripts/agent_smoke.py --max-live 40`. It runs 6 problems with a hard call counter and reports to `eval/reports/agent_smoke/`. It has not been run yet.
+
 ### Step 5: agent UI
 
 - **Files:**

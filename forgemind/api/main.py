@@ -12,11 +12,13 @@ from dataclasses import asdict
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from forgemind.agent.defect_tool import open_image
 from forgemind.agent.pipeline import ForgeMind
+from forgemind.agent_graph import AgentService, LimitReached, SessionConflict, SessionNotFound
+from forgemind.tools import ToolError, export_json, export_pdf
 from forgemind.retrieval.retriever import MODES
 from forgemind.retrieval.vector_store import describe
 
@@ -25,10 +27,16 @@ MAX_IMAGE_BYTES = 5 * 1024 * 1024
 state: dict[str, ForgeMind] = {}
 
 
+def build_agent(fm: ForgeMind) -> AgentService:
+    return AgentService(fm)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     state["fm"] = ForgeMind.from_settings()      # load models and index once, not per request
+    state["agent"] = build_agent(state["fm"])
     yield
+    state["agent"].close()
     state.clear()
 
 
@@ -131,3 +139,72 @@ def metrics() -> dict:
     if fm.cache is not None:
         summary["cache_entries"] = len(fm.cache)
     return summary
+
+
+# --------------------------------------------------------------------------- v2 agent
+class AgentStart(BaseModel):
+    problem: str = Field(..., min_length=1, max_length=1000)
+    image_b64: str | None = Field(None, max_length=7_000_000)        # ~5 MB image
+    defect_label: str | None = Field(None, max_length=40)
+
+
+class AgentReply(BaseModel):
+    text: str = Field(..., min_length=1, max_length=500)
+
+
+class AgentDecision(BaseModel):
+    approve: bool
+    confirmed_by: str = Field(..., min_length=1, max_length=80)
+
+
+def _agent() -> AgentService:
+    return state["agent"]
+
+
+def _agent_call(fn, *args):
+    try:
+        return fn(*args)
+    except SessionNotFound as exc:
+        raise HTTPException(404, f"unknown session or no work order: {exc}") from exc
+    except SessionConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except LimitReached as exc:
+        raise HTTPException(429, str(exc)) from exc
+    except ToolError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/agent/start")
+def agent_start(req: AgentStart) -> dict:
+    """Start a troubleshooting session. status: awaiting_clarification | awaiting_decision | done | blocked
+    | limited. A drafted work order waits for POST /agent/{id}/decide (a human); the agent cannot approve it."""
+    return _agent_call(_agent().start, req.problem, req.image_b64, req.defect_label)
+
+
+@app.post("/agent/{session_id}/reply")
+def agent_reply(session_id: str, req: AgentReply) -> dict:
+    return _agent_call(_agent().reply, session_id, req.text)
+
+
+@app.get("/agent/{session_id}")
+def agent_get(session_id: str) -> dict:
+    return _agent_call(_agent().get, session_id)
+
+
+@app.post("/agent/{session_id}/decide")
+def agent_decide(session_id: str, req: AgentDecision) -> dict:
+    return _agent_call(_agent().decide, session_id, req.approve, req.confirmed_by)
+
+
+@app.get("/agent/{session_id}/work_order.json")
+def agent_work_order_json(session_id: str) -> Response:
+    wo = _agent_call(_agent().work_order, session_id)
+    return Response(export_json(wo), media_type="application/json",
+                    headers={"Content-Disposition": f'attachment; filename="{wo.id}.json"'})
+
+
+@app.get("/agent/{session_id}/work_order.pdf")
+def agent_work_order_pdf(session_id: str) -> Response:
+    wo = _agent_call(_agent().work_order, session_id)
+    return Response(export_pdf(wo), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{wo.id}.pdf"'})

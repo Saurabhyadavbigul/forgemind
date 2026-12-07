@@ -93,6 +93,14 @@ class Settings:
     work_orders_db: Path = field(default_factory=lambda: ROOT / _env("FM_WORK_ORDERS_DB", "data/work_orders.sqlite"))
     logs_path: Path | None = field(
         default_factory=lambda: (ROOT / _env("FM_LOGS_PATH", "")) if _env("FM_LOGS_PATH", "") else None)
+    # v2 agent: session checkpoints (SQLite; in memory on a public demo) and per-session limits
+    agent_db: Path = field(default_factory=lambda: ROOT / _env("FM_AGENT_DB", "data/agent_sessions.sqlite"))
+    agent_model: str = field(default_factory=lambda: _env("FM_AGENT_MODEL", ""))     # "" = small_model
+    agent_max_llm_calls: int = field(default_factory=lambda: _env_int("FM_AGENT_MAX_LLM_CALLS", 5))
+    agent_max_tool_calls: int = field(default_factory=lambda: _env_int("FM_AGENT_MAX_TOOL_CALLS", 4))
+    agent_max_searches: int = field(default_factory=lambda: _env_int("FM_AGENT_MAX_SEARCHES", 2))
+    agent_max_clarifications: int = field(default_factory=lambda: _env_int("FM_AGENT_MAX_CLARIFICATIONS", 2))
+    agent_max_tokens: int = field(default_factory=lambda: _env_int("FM_AGENT_MAX_TOKENS", 20000))
 
     # Chunking
     chunk_size: int = field(default_factory=lambda: _env_int("FM_CHUNK_SIZE", 220))  # words
