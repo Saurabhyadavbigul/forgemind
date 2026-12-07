@@ -42,7 +42,7 @@ Browser me `http://localhost:8501` khulega. Pucho: *"Conveyor motor is overheati
 ## Step 2: Tests aur evaluation (15 min)
 
 ```bash
-pytest -q                         # 145 tests pass, 1 skip (Qdrant server test) hone chahiye
+pytest -q                         # 170 tests pass, 1 skip (Qdrant server test) hone chahiye
 python eval/run_eval.py           # eval/reports/latest.md me report banegi
 ```
 

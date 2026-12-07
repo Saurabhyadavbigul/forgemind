@@ -12,3 +12,4 @@ eval/reports/
 docs/RESUME_ENTRY.md
 eval/final_test.txt
 data/qdrant_server/
+data/work_orders.sqlite*

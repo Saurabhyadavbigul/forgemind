@@ -360,6 +360,18 @@ When `FM_PUBLIC_DEMO=true`: `/work_orders` is limited to the current session's t
   - Pydantic JSON schemas contain `$defs`/`$ref` that some tool-call parsers reject: flatten them in `registry.py` and test this.
   - The SQLite file is locked on Windows if a connection stays open: one short-lived connection per call, closed in `finally`.
 - **Live calls: 0.**
+- **As built** (2026-12-07). These points differ from the interfaces above:
+  - `search_manuals` takes optional `source_type` and `equipment_type` filters (from step 2).
+  - Each `Passage` carries its `source_type` and `equipment_type`.
+  - Evidence numbers `[n]` are per request and stay stable across tool calls (`ToolContext.add_evidence`).
+  - `lookup_maintenance_logs` also takes `area`. `synthetic` is read from the CSV's note column, not hard-coded. Log rows are added to the evidence, so a work order can cite them.
+  - New `get_work_order` tool.
+  - Confirmation is `WorkOrderStore.decide(id, approve, confirmed_by)`. It is a store method, not a tool, so no LLM or MCP client can confirm an order.
+  - Exports: `export_json` and `export_pdf`. The PDF uses PyMuPDF `Story`, so there is no new dependency. It has a DRAFT banner until confirmed and a LOCKOUT banner when lockout is required. Its built-in fonts cover Latin script only.
+  - Registry exposure:
+    - `AGENT_TOOLS` = search, logs, defect, draft. The agent writes the answer itself from the evidence.
+    - `MCP_TOOLS` = search, logs, answer, draft.
+  - New settings: `FM_WORK_ORDERS_DB`, `FM_LOGS_PATH`.
 
 ### Step 4: LangGraph agent and API
 

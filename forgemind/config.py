@@ -89,6 +89,10 @@ class Settings:
     docs_dir: Path = field(default_factory=_default_docs_dir)
     index_dir: Path = field(default_factory=lambda: ROOT / _env("FM_INDEX_DIR", "data/index"))
     metrics_db: Path = field(default_factory=lambda: ROOT / _env("FM_METRICS_DB", "data/metrics.sqlite"))
+    # v2 tools: work-order drafts (SQLite) and the maintenance-log CSV (default: found in docs_dir)
+    work_orders_db: Path = field(default_factory=lambda: ROOT / _env("FM_WORK_ORDERS_DB", "data/work_orders.sqlite"))
+    logs_path: Path | None = field(
+        default_factory=lambda: (ROOT / _env("FM_LOGS_PATH", "")) if _env("FM_LOGS_PATH", "") else None)
 
     # Chunking
     chunk_size: int = field(default_factory=lambda: _env_int("FM_CHUNK_SIZE", 220))  # words
