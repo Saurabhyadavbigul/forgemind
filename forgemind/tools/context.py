@@ -32,6 +32,7 @@ class ToolContext:
     evidence: dict[str, Passage] = field(default_factory=dict)   # chunk_id -> passage, in first-seen order
     chunks: dict[str, Chunk] = field(default_factory=dict)
     llm_usage: list[Usage] = field(default_factory=list)          # LLM calls made inside tools (translation)
+    best_confidence: float | None = None                         # best rerank confidence of the searches
 
     def add_evidence(self, chunk: Chunk, score: float) -> Passage:
         if chunk.chunk_id in self.evidence:

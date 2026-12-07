@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass
 from typing import Any, Literal, TypedDict
 
@@ -49,6 +50,7 @@ class AgentState(TypedDict, total=False):
     pending: list[dict]                  # tool calls of the last assistant turn
     evidence: dict[str, dict]            # chunk_id -> Passage dict
     tool_trace: list[dict]
+    questions: list[str]                 # clarifying questions asked (same order as replies)
     replies: list[str]                   # answers to clarifying questions
     work_order: dict | None
     warnings: list[str]
@@ -67,6 +69,7 @@ class AgentState(TypedDict, total=False):
     log_hits: int                        # maintenance-log rows returned
     prompt_tokens: int
     completion_tokens: int
+    elapsed_ms: float                    # agent working time (waiting for the human is not counted)
 
 
 @dataclass
@@ -148,7 +151,8 @@ class AgentRuntime:
 
     def ctx(self, state: AgentState) -> ToolContext:
         return ToolContext(self.fm, self.store, request_id=state["session_id"], language=state.get("language", "en"),
-                           evidence={k: Passage(**v) for k, v in (state.get("evidence") or {}).items()})
+                           evidence={k: Passage(**v) for k, v in (state.get("evidence") or {}).items()},
+                           best_confidence=state.get("best_confidence"))
 
 
 def _add_usage(state: AgentState, usages: list[Usage]) -> dict:
@@ -180,7 +184,7 @@ def build_graph(rt: AgentRuntime, checkpointer):
             return {"route": "end", "stop_reason": "blocked", "answer": f"Request blocked: {check.reason}.",
                     "citations": [], "messages": []}
         update: dict = {"language": detect_language(problem), "english": None, "defect": None, "evidence": {},
-                        "tool_trace": [], "replies": [], "warnings": [], "dropped": [], "work_order": None,
+                        "tool_trace": [], "questions": [], "replies": [], "warnings": [], "dropped": [], "work_order": None,
                         "fallback": False, "llm_calls": 0, "tool_calls": 0, "searches": 0, "clarifications": 0,
                         "best_confidence": None, "log_hits": 0,
                         "prompt_tokens": 0, "completion_tokens": 0}
@@ -257,7 +261,8 @@ def build_graph(rt: AgentRuntime, checkpointer):
         update.update(_add_usage(state, ctx.llm_usage))
         update.update(messages=messages, pending=[], route="agent", tool_calls=state.get("tool_calls", 0) + 1,
                       evidence={k: v.model_dump() for k, v in ctx.evidence.items()},
-                      tool_trace=list(state.get("tool_trace") or []) + [_trace(res, _args(first["arguments"]))])
+                      tool_trace=list(state.get("tool_trace") or [])
+                      + [{**_trace(res, _args(first["arguments"])), "after_q": state.get("clarifications", 0)}])
         return update
 
     # ---------------------------------------------------------------- clarify (interrupt)
@@ -280,6 +285,7 @@ def build_graph(rt: AgentRuntime, checkpointer):
         messages += [_error_message(c["id"], "one tool call at a time") for c in rest]
         return {"messages": messages, "pending": [], "route": "agent",
                 "clarifications": state.get("clarifications", 0) + 1,
+                "questions": list(state.get("questions") or []) + [question],
                 "replies": list(state.get("replies") or []) + [reply]}
 
     # ---------------------------------------------------------------- finalize
@@ -318,14 +324,15 @@ def build_graph(rt: AgentRuntime, checkpointer):
     def await_decision(state: AgentState) -> dict:
         wo = state["work_order"]
         decision = interrupt({"kind": "decision", "work_order_id": wo["id"]})
-        decided = rt.store.decide(wo["id"], bool(decision["approve"]), decision["confirmed_by"])
+        decided = rt.store.decide(wo["id"], bool(decision["approve"]), decision.get("confirmed_by"),
+                                  decision.get("reason"))
         return {"work_order": decided.model_dump(mode="json"), "decision": decision,
                 "stop_reason": f"work order {decided.status}"}
 
     g = StateGraph(AgentState)
     for name, fn in [("intake", intake), ("agent", agent), ("tools", tools), ("clarify", clarify),
                      ("finalize", finalize), ("fallback", fallback), ("await_decision", await_decision)]:
-        g.add_node(name, fn)
+        g.add_node(name, _timed(fn))
     g.add_edge(START, "intake")
     g.add_conditional_edges("intake", _router, {"agent": "agent", "end": END})
     g.add_conditional_edges("agent", _router, {"tools": "tools", "clarify": "clarify", "finalize": "finalize",
@@ -336,6 +343,18 @@ def build_graph(rt: AgentRuntime, checkpointer):
     g.add_conditional_edges("fallback", _router, {"decide": "await_decision", "end": END})
     g.add_edge("await_decision", END)
     return g.compile(checkpointer=checkpointer)
+
+
+def _timed(fn):
+    """Add the node's own run time to state["elapsed_ms"]. A node paused by interrupt() raises before it
+    returns, so time spent waiting for the human is never counted."""
+    def run(state: AgentState) -> dict:
+        t0 = time.perf_counter()
+        out = fn(state)
+        base = 0.0 if fn.__name__ == "intake" else state.get("elapsed_ms", 0.0)
+        return {**out, "elapsed_ms": round(base + (time.perf_counter() - t0) * 1000, 1)}
+    run.__name__ = fn.__name__
+    return run
 
 
 def _router(state: AgentState) -> str:

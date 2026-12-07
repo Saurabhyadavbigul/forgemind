@@ -154,7 +154,8 @@ class AgentReply(BaseModel):
 
 class AgentDecision(BaseModel):
     approve: bool
-    confirmed_by: str = Field(..., min_length=1, max_length=80)
+    confirmed_by: str | None = Field(None, max_length=80, description="Required to confirm")
+    reason: str | None = Field(None, max_length=300, description="Required to reject")
 
 
 def _agent() -> AgentService:
@@ -193,7 +194,7 @@ def agent_get(session_id: str) -> dict:
 
 @app.post("/agent/{session_id}/decide")
 def agent_decide(session_id: str, req: AgentDecision) -> dict:
-    return _agent_call(_agent().decide, session_id, req.approve, req.confirmed_by)
+    return _agent_call(_agent().decide, session_id, req.approve, req.confirmed_by, req.reason)
 
 
 @app.get("/agent/{session_id}/work_order.json")

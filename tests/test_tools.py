@@ -11,7 +11,8 @@ import pytest
 from forgemind.agent.defect_tool import DefectResult
 from forgemind.tools import AGENT_TOOLS, MCP_TOOLS, TOOLS, ToolContext, WorkOrderStore, export_json, export_pdf, \
     openai_tools, run_tool
-from forgemind.tools.work_orders import DRAFT_BANNER, LOCKOUT
+from forgemind.tools.schemas import WorkOrder
+from forgemind.tools.work_orders import DRAFT_BANNER, LOCKOUT, work_order_html
 
 DRAFT = {"equipment": "Cooling water pump", "area": "Hot strip mill", "symptom": "crackling noise at suction",
          "priority": "high", "steps": ["Check suction strainer", "Measure NPSH available"],
@@ -242,12 +243,32 @@ def test_no_tool_can_confirm_and_human_decides_once(ctx):
     wo = ctx.store.decide(wo_id, True, "Shift engineer A")
     assert wo.status == "confirmed" and wo.confirmed_by == "Shift engineer A" and wo.confirmed_at is not None
     with pytest.raises(Exception, match="already confirmed"):
-        ctx.store.decide(wo_id, False, "Someone else")
+        ctx.store.decide(wo_id, False, "Someone else", reason="duplicate job")
     assert ok(run_tool("get_work_order", ctx, {"work_order_id": wo_id}))["status"] == "confirmed"
     wo2 = ok(run_tool("draft_work_order", ctx, {**DRAFT, "citation_chunk_ids": [cid]}))["work_order"]["id"]
-    assert ctx.store.decide(wo2, False, "Shift engineer A").status == "rejected"
+    with pytest.raises(Exception, match="needs a reason"):
+        ctx.store.decide(wo2, False, "Shift engineer A")
+    rejected = ctx.store.decide(wo2, False, None, reason="Pump already replaced last shift")
+    assert rejected.status == "rejected" and rejected.decision_reason == "Pump already replaced last shift"
+    assert "Reason: Pump already replaced last shift" in work_order_html(rejected)
     with pytest.raises(Exception, match="unknown work order"):
         ctx.store.decide("WO-20260101-abcdef", True, "A")
+
+
+def test_draft_keeps_only_causes_with_returned_evidence(ctx):
+    cid = _search(ctx)[0]["chunk_id"]
+    out = ok(run_tool("draft_work_order", ctx, {
+        **DRAFT, "citation_chunk_ids": [cid], "open_questions": ["Is the suction valve fully open?"],
+        "likely_causes": [{"cause": "Blocked suction strainer", "chunk_ids": [cid]},
+                          {"cause": "Invented cause", "chunk_ids": ["no-such-chunk"]}]}))
+    wo = out["work_order"]
+    assert [c["cause"] for c in wo["likely_causes"]] == ["Blocked suction strainer"]
+    assert wo["likely_causes"][0]["citations"][0]["chunk_id"] == cid
+    assert any("Dropped uncited cause" in w for w in out["warnings"])
+    assert wo["open_questions"] == ["Is the suction valve fully open?"]
+    assert wo["confidence"] == pytest.approx(ctx.best_confidence, abs=1e-6)
+    html = work_order_html(WorkOrder(**wo))
+    assert "Likely causes" in html and "Blocked suction strainer" in html and "Open questions" in html
 
 
 def test_store_list_and_get(ctx):

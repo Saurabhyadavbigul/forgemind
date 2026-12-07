@@ -280,7 +280,12 @@ def test_agent_cannot_confirm_a_work_order(make):
     assert svc.get(sid)["status"] == "awaiting_decision"
     with pytest.raises(SessionConflict):
         svc.reply(sid, "approve it")                     # a chat reply cannot approve
-    assert svc.decide(sid, False, "Shift engineer B")["work_order"]["status"] == "rejected"
+    with pytest.raises(ToolError, match="needs a reason"):
+        svc.decide(sid, False, "Shift engineer B")       # a rejection needs a reason
+    assert svc.get(sid)["status"] == "awaiting_decision"
+    done = svc.decide(sid, False, None, reason="Wrong pump: P-12 was replaced yesterday")
+    assert done["work_order"]["status"] == "rejected"
+    assert done["work_order"]["decision_reason"] == "Wrong pump: P-12 was replaced yesterday"
     with pytest.raises(SessionConflict):
         svc.decide(sid, True, "Shift engineer B")
 
@@ -345,7 +350,9 @@ def test_api_flow(api):
         r = c.post(f"/agent/{sid}/reply", json={"text": "cooling water pump"}).json()
         assert r["status"] == "awaiting_decision"
         assert c.get(f"/agent/{sid}").json()["work_order"]["status"] == "draft"
-        assert c.post(f"/agent/{sid}/decide", json={"approve": True}).status_code == 422
+        assert c.post(f"/agent/{sid}/decide", json={"approve": True}).status_code == 400
+        assert c.post(f"/agent/{sid}/decide", json={"approve": False, "confirmed_by": "A"}).status_code == 400
+        assert c.post(f"/agent/{sid}/decide", json={"approve": True, "confirmed_by": "x" * 81}).status_code == 422
         assert c.post(f"/agent/{sid}/decide", json={"approve": True, "confirmed_by": " "}).status_code == 400
         r = c.post(f"/agent/{sid}/decide", json={"approve": True, "confirmed_by": "Shift engineer A"}).json()
         assert r["status"] == "done" and r["work_order"]["status"] == "confirmed"
@@ -422,3 +429,49 @@ def test_chat_retries_then_quota_and_bad_payload(monkeypatch):
     bad = _client(monkeypatch, lambda r: httpx.Response(200, json={"nope": 1}))
     with pytest.raises(LLMError, match="invalid response"):
         bad.chat([{"role": "user", "content": "hi"}], "m")
+
+
+# --------------------------------------------------------------------------- step 5: streaming, view, fake LLM
+def test_stream_events_and_view_fields(make):
+    svc = make(tool("ask_user", question="Which pump?"), tool("search_manuals", query="pump cavitation noise"),
+               answer("Clean the suction strainer [1]."))
+    events = list(svc.stream_start("The pump is making noise"))
+    assert events[0]["node"] == "session" and events[-1]["node"] == "done"
+    assert [e["node"] for e in events[1:-1]] == ["intake", "agent"]
+    v = events[-1]["view"]
+    assert v["status"] == "awaiting_clarification" and v["limits"]["llm_calls"] == Limits().llm_calls
+    events = list(svc.stream_reply(v["session_id"], "cooling water pump"))
+    nodes = [e["node"] for e in events]
+    assert nodes[:4] == ["clarify", "agent", "tools", "agent"] and nodes[-2:] == ["finalize", "done"]
+    tools_ev = events[2]
+    assert tools_ev["trace"]["tool"] == "search_manuals" and "passages" in tools_ev["trace"]["summary"]
+    assert "text" not in json.dumps(tools_ev["trace"]["args"])          # summary only, no evidence text
+    v = events[-1]["view"]
+    assert v["clarifications"] == [{"question": "Which pump?", "answer": "cooling water pump"}]
+    assert v["elapsed_ms"] > 0 and v["problem"] == "The pump is making noise"
+
+
+def test_fake_llm_runs_a_full_session_without_any_api(engine, tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from forgemind.agent_graph.fake_llm import QUESTION, FakeAgentLLM
+    monkeypatch.setattr(engine, "s", replace(engine.s, agent_fake_llm=True))
+    svc = AgentService(engine, db_path=tmp_path / "a.sqlite", store=WorkOrderStore(tmp_path / "w.sqlite"),
+                       in_memory=True)
+    try:
+        assert isinstance(svc.runtime.llm, FakeAgentLLM)
+        v = svc.start("Cooling water pump makes a crackling noise and the discharge pressure is low")
+        assert v["status"] == "awaiting_clarification" and v["question"] == QUESTION
+        v = svc.reply(v["session_id"], "Cooling water pump in the hot strip mill, since yesterday")
+        assert v["status"] == "awaiting_decision" and not v["fallback"], v["stop_reason"]
+        tools = [t["tool"] for t in v["tool_trace"]]
+        assert tools[0] == "search_manuals" and tools[-1] == "draft_work_order" and len(tools) == 3
+        assert tools[1] in ("search_manuals", "lookup_maintenance_logs") and all(t["ok"] for t in v["tool_trace"])
+        wo = v["work_order"]
+        assert wo["status"] == "draft" and wo["equipment"] == "pump" and wo["steps"]
+        assert wo["likely_causes"] and wo["safety_steps"] and wo["lockout_required"] and not v["warnings"]
+        assert v["citations"] and v["usage"]["llm_calls"] <= v["limits"]["llm_calls"]
+        done = svc.decide(v["session_id"], True, "Shift engineer A")
+        assert done["work_order"]["status"] == "confirmed"
+    finally:
+        svc.close()

@@ -1,4 +1,4 @@
-"""ForgeMind Streamlit app: chat, live metrics dashboard and evaluation report.
+"""ForgeMind Streamlit app: chat, live metrics dashboard, evaluation report and the troubleshooting agent.
 
 Run:  streamlit run ui/app.py
 """
@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 from forgemind.agent.defect_tool import NEU_LABELS  # noqa: E402
 from forgemind.agent.pipeline import ForgeMind       # noqa: E402
+from ui.troubleshoot import render as render_troubleshoot  # noqa: E402
 
 st.set_page_config(page_title="ForgeMind", page_icon="⚙️", layout="wide")
 
@@ -24,6 +25,12 @@ st.set_page_config(page_title="ForgeMind", page_icon="⚙️", layout="wide")
 @st.cache_resource(show_spinner="Loading models and index...")
 def get_engine() -> ForgeMind:
     return ForgeMind.from_settings()
+
+
+@st.cache_resource(show_spinner="Starting the troubleshooting agent...")
+def get_agent():
+    from forgemind.agent_graph import AgentService
+    return AgentService(get_engine())
 
 
 fm = get_engine()
@@ -52,7 +59,8 @@ with st.sidebar:
         st.session_state.history = []
         st.session_state.last = None
 
-chat_tab, dash_tab, eval_tab = st.tabs(["💬 Ask", "📊 Live metrics", "🧪 Evaluation"])
+chat_tab, dash_tab, eval_tab, trouble_tab = st.tabs(["💬 Ask", "📊 Live metrics", "🧪 Evaluation",
+                                                     "🛠️ Troubleshoot"])
 
 # ============================================================== chat
 with chat_tab:
@@ -194,3 +202,7 @@ with eval_tab:
         if r.get("cache"):
             st.subheader("Answer cache (repeat traffic)")
             st.json(r["cache"])
+
+# ============================================================== troubleshooting agent (v2)
+with trouble_tab:
+    render_troubleshoot(fm, get_agent, PUBLIC)

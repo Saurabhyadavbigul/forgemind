@@ -24,6 +24,8 @@ def search_manuals(ctx: ToolContext, inp: SearchManualsInput) -> SearchManualsOu
     result = fm.retriever.retrieve(queries, mode="hybrid_rerank", k=inp.k, filters=filters or None)
     passages = [ctx.add_evidence(r.chunk, r.score) for r in result.items]
     conf = result.confidence
+    if conf is not None:
+        ctx.best_confidence = max(ctx.best_confidence or 0.0, float(conf))
     return SearchManualsOutput(passages=passages, confidence=None if conf is None else round(conf, 6),
                                below_threshold=(not passages) or (conf is not None and conf < fm.min_relevance),
                                language=language, searched_as=queries)

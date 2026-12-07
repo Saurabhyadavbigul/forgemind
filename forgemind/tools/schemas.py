@@ -120,6 +120,17 @@ class CitationRef(BaseModel):
     citation: str
 
 
+class CauseInput(_In):
+    cause: str = Field(min_length=3, max_length=300)
+    chunk_ids: list[str] = Field(min_length=1, max_length=4,
+                                 description="chunk_id of the passages that support this cause")
+
+
+class Cause(BaseModel):
+    cause: str
+    citations: list[CitationRef]
+
+
 class WorkOrderDraftInput(_In):
     equipment: str = Field(min_length=2, max_length=80)
     area: str | None = Field(None, max_length=80)
@@ -132,8 +143,13 @@ class WorkOrderDraftInput(_In):
     citation_chunk_ids: list[str] = Field(min_length=1, max_length=10,
                                           description="chunk_id of passages returned earlier in this request")
     defect_label: str | None = Field(None, max_length=40)
+    likely_causes: list[CauseInput] = Field(default_factory=list, max_length=5,
+                                            description="Likely causes, each with the chunk_ids that support it; "
+                                                        "causes without returned evidence are dropped")
+    open_questions: list[str] = Field(default_factory=list, max_length=5,
+                                      description="What the technician should still verify on site")
 
-    @field_validator("steps", "safety_steps", "parts")
+    @field_validator("steps", "safety_steps", "parts", "open_questions")
     @classmethod
     def _no_empty_items(cls, v: list[str]) -> list[str]:
         v = [s.strip() for s in v]
@@ -160,8 +176,12 @@ class WorkOrder(BaseModel):
     defect_label: str | None
     language: str
     request_id: str
-    confirmed_by: str | None = None
+    likely_causes: list[Cause] = Field(default_factory=list)
+    open_questions: list[str] = Field(default_factory=list)
+    confidence: float | None = Field(None, description="Best rerank confidence of this request's searches")
+    confirmed_by: str | None = None          # who decided (confirmed or rejected)
     confirmed_at: datetime | None = None
+    decision_reason: str | None = None       # required for a rejection
 
 
 class WorkOrderDraftOutput(BaseModel):

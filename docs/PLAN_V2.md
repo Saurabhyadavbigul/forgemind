@@ -446,6 +446,37 @@ When `FM_PUBLIC_DEMO=true`: `/work_orders` is limited to the current session's t
   - Public demo: hide other sessions' work orders.
 - **Live calls: ≤ 15** (manual UI check).
 
+- **As built, step 5, offline only** (2026-12-07). No live LLM calls were made.
+  - **Differences from the plan above:**
+    - the tab is "🛠️ Troubleshoot" (fourth tab, after Evaluation) and the code is in `ui/troubleshoot.py`;
+    - there is no work-order list: the tab only shows the work order of the current browser session, so a public demo never shows other sessions' work orders.
+  - **Flow:** problem → live step list while the graph runs (`AgentService.stream_start` / `stream_reply`, LangGraph `stream_mode="updates"`) → timeline (understanding, each question and answer, each tool call with its arguments and result summary, draft) → answer → work-order card → human decision.
+  - **Work-order card:**
+    - DRAFT / CONFIRMED / REJECTED badge;
+    - a red LOCKOUT banner when the cited material or a safety step requires isolation;
+    - equipment, priority, retrieval confidence, symptom;
+    - likely causes with [n] citations and an expandable source list;
+    - safety steps, steps, parts and tools, open questions.
+  - **Schema additions** (`WorkOrderDraftInput` / `WorkOrder`):
+    - `likely_causes`: a cause is kept only if every chunk it cites was returned in this session; otherwise it is dropped with a warning;
+    - `open_questions`;
+    - `confidence`: the best rerank score of the session's searches;
+    - `decision_reason`.
+    - The agent prompt is now `agent-v2` and asks for causes and open questions.
+  - **Decision rule**, enforced in the store, the service, the API and the UI:
+    - Confirm needs a name (`confirmed_by`).
+    - Reject needs a reason (≥ 3 characters).
+    - `POST /agent/{id}/decide` now takes `{approve, confirmed_by?, reason?}`; a missing name or reason returns 400.
+    - JSON and PDF downloads appear after the decision.
+  - **Cost and latency:** the tab shows LLM calls / limit, tool calls / limit, searches / limit, tokens (the budget is in the tooltip) and agent working time (`elapsed_ms`). Time waiting for the human is not counted.
+  - **Fallback:** when the agent hits a limit or an LLM error, a banner says the plain answer pipeline answered.
+  - **Demo limits:** every start and every reply counts toward `FM_DEMO_MAX_QUESTIONS_PER_SESSION`, shared with the Ask tab, and takes one unit of the daily limiter.
+  - **Scripted demo LLM:** `FM_AGENT_FAKE_LLM=1` uses `forgemind/agent_graph/fake_llm.py` and never calls an API. It runs: one question → search → logs, or a second search for lockout when none was found → draft (causes, safety steps, open questions, all copied from the returned passages) → a cited answer. That is 5 LLM calls.
+  - **Checks:**
+    - `tests/test_ui_troubleshoot.py`: helper tests and two AppTest runs with the fake LLM, a full session with a question, a refused confirm without a name, a confirm and downloads, plus the fallback banner;
+    - a Playwright screenshot check at 1400 px and 900 px. It found the metric tiles and download buttons truncated on narrow screens; these now wrap.
+  - **Not done yet:** the manual check with the live LLM (≤ 15 calls), after the v1 end-to-end eval.
+
 ### Step 6: MCP server
 
 - **Files:**

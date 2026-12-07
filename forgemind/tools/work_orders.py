@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from forgemind.tools.context import ToolContext, ToolError
-from forgemind.tools.schemas import (CitationRef, GetWorkOrderInput, WorkOrder, WorkOrderDraftInput,
+from forgemind.tools.schemas import (Cause, CitationRef, GetWorkOrderInput, WorkOrder, WorkOrderDraftInput,
                                      WorkOrderDraftOutput)
 
 LOCKOUT = re.compile(r"lock[\s-]?out|tag[\s-]?out|\bloto\b|isolat|de-?energi[sz]|zero[\s-]energy|hazardous energy",
@@ -78,20 +78,31 @@ class WorkOrderStore:
         with closing(sqlite3.connect(self.path)) as con:
             return [WorkOrder.model_validate_json(r[0]) for r in con.execute(sql, args)]
 
-    def decide(self, wo_id: str, approve: bool, confirmed_by: str) -> WorkOrder:
-        """The human step: draft -> confirmed (approve) or rejected. Only once."""
-        name = (confirmed_by or "").strip()
-        if not name or len(name) > 80:
-            raise ToolError("confirmed_by must be a name of 1-80 characters")
+    def decide(self, wo_id: str, approve: bool, confirmed_by: str | None, reason: str | None = None) -> WorkOrder:
+        """The human step: draft -> confirmed (needs a name) or rejected (needs a reason). Only once."""
+        name, why = validate_decision(approve, confirmed_by, reason)
         wo = self.get(wo_id)
         if wo is None:
             raise ToolError(f"unknown work order {wo_id}")
         if wo.status != "draft":
             raise ToolError(f"work order {wo_id} is already {wo.status}")
         wo.status = "confirmed" if approve else "rejected"
-        wo.confirmed_by, wo.confirmed_at = name, _now()
+        wo.confirmed_by, wo.confirmed_at, wo.decision_reason = name, _now(), why
         self._write(wo, insert=False)
         return wo
+
+
+def validate_decision(approve: bool, confirmed_by: str | None, reason: str | None) -> tuple[str | None, str | None]:
+    name, why = (confirmed_by or "").strip() or None, (reason or "").strip() or None
+    if name and len(name) > 80:
+        raise ToolError("confirmed_by must be at most 80 characters")
+    if why and len(why) > 300:
+        raise ToolError("the reason must be at most 300 characters")
+    if approve and not name:
+        raise ToolError("confirming needs the name of the person who confirms (confirmed_by)")
+    if not approve and (not why or len(why) < 3):
+        raise ToolError("rejecting needs a reason (at least 3 characters)")
+    return name, why
 
 
 # --------------------------------------------------------------------------- tools
@@ -114,10 +125,20 @@ def draft_work_order(ctx: ToolContext, inp: WorkOrderDraftInput) -> WorkOrderDra
     if lockout and not any(LOCKOUT.search(s) for s in inp.safety_steps):
         warnings.append("Lockout/isolation is required by the cited material but no safety step says so; "
                         "add it before approving.")
+    causes = []
+    for c in inp.likely_causes:          # a cause stays only if every chunk it cites was returned in this request
+        missing = [i for i in c.chunk_ids if i not in ctx.evidence]
+        if missing:
+            warnings.append(f"Dropped uncited cause: '{c.cause}' (cites {missing}, not returned by any tool)")
+            continue
+        causes.append(Cause(cause=c.cause, citations=[CitationRef(chunk_id=i, citation=ctx.evidence[i].citation)
+                                                      for i in dict.fromkeys(c.chunk_ids)]))
     wo = WorkOrder(id=new_id(), created_at=_now(), equipment=inp.equipment, area=inp.area, symptom=inp.symptom,
                    priority=inp.priority, lockout_required=lockout, safety_steps=inp.safety_steps, steps=inp.steps,
                    parts=inp.parts, citations=[CitationRef(chunk_id=p.chunk_id, citation=p.citation) for p in cited],
-                   defect_label=inp.defect_label, language=ctx.language, request_id=ctx.request_id)
+                   defect_label=inp.defect_label, language=ctx.language, request_id=ctx.request_id,
+                   likely_causes=causes, open_questions=inp.open_questions,
+                   confidence=None if ctx.best_confidence is None else round(ctx.best_confidence, 6))
     ctx.store.add(wo)
     return WorkOrderDraftOutput(work_order=wo, warnings=warnings)
 
@@ -146,18 +167,24 @@ def _list(items: list[str], ordered: bool = True) -> str:
 def work_order_html(wo: WorkOrder) -> str:
     e = html.escape
     banner = (f'<p style="color:#b00020"><b>{e(DRAFT_BANNER)}</b></p>' if wo.status == "draft" else
-              f"<p><b>Status: {e(wo.status.upper())}</b> by {e(wo.confirmed_by or '')} "
-              f"at {e(wo.confirmed_at.isoformat() if wo.confirmed_at else '')}</p>")
+              f"<p><b>Status: {e(wo.status.upper())}</b> by {e(wo.confirmed_by or 'not given')} "
+              f"at {e(wo.confirmed_at.isoformat() if wo.confirmed_at else '')}"
+              + (f"<br>Reason: {e(wo.decision_reason)}" if wo.decision_reason else "") + "</p>")
     lockout = ('<p style="color:#b00020"><b>LOCKOUT / ISOLATION REQUIRED before work.</b></p>'
                if wo.lockout_required else "")
     rows = [("Equipment", wo.equipment), ("Area", wo.area or "-"), ("Priority", wo.priority),
-            ("Symptom", wo.symptom), ("Defect", wo.defect_label or "-"), ("Created", wo.created_at.isoformat()),
-            ("Request", wo.request_id)]
+            ("Symptom", wo.symptom), ("Defect", wo.defect_label or "-"),
+            ("Retrieval confidence", "-" if wo.confidence is None else f"{wo.confidence:.4f}"),
+            ("Created", wo.created_at.isoformat()), ("Request", wo.request_id)]
     table = "".join(f"<tr><td><b>{e(k)}</b></td><td>{e(str(v))}</td></tr>" for k, v in rows)
     cites = _list([f"{c.citation} ({c.chunk_id})" for c in wo.citations], ordered=False)
+    causes = _list([f"{c.cause} [{'; '.join(r.citation for r in c.citations)}]" for c in wo.likely_causes],
+                   ordered=False)
     return (f"<h2>Work order {e(wo.id)}</h2>{banner}{lockout}<table>{table}</table>"
+            f"<h3>Likely causes</h3>{causes}"
             f"<h3>Safety steps</h3>{_list(wo.safety_steps)}<h3>Steps</h3>{_list(wo.steps)}"
-            f"<h3>Parts</h3>{_list(wo.parts, ordered=False)}<h3>Sources</h3>{cites}"
+            f"<h3>Parts and tools</h3>{_list(wo.parts, ordered=False)}"
+            f"<h3>Open questions</h3>{_list(wo.open_questions, ordered=False)}<h3>Sources</h3>{cites}"
             "<p><small>Generated by ForgeMind from public manuals and synthetic demo logs. "
             "Not connected to any maintenance system.</small></p>")
 

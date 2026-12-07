@@ -11,6 +11,7 @@ import sqlite3
 import threading
 import uuid
 from collections import defaultdict
+from collections.abc import Iterator
 from pathlib import Path
 
 from langgraph.checkpoint.memory import InMemorySaver
@@ -19,8 +20,8 @@ from langgraph.types import Command
 from forgemind.agent.pipeline import LIMIT_TEXT
 from forgemind.agent_graph.graph import AgentRuntime, Limits, build_graph
 from forgemind.tools import WorkOrderStore
-from forgemind.tools.context import ToolError
 from forgemind.tools.schemas import WorkOrder
+from forgemind.tools.work_orders import validate_decision
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +54,9 @@ class AgentService:
             path.parent.mkdir(parents=True, exist_ok=True)
             self._con = sqlite3.connect(str(path), check_same_thread=False)
             saver = SqliteSaver(self._con)
+        if llm is None and s.agent_fake_llm:
+            from forgemind.agent_graph.fake_llm import FakeAgentLLM
+            llm, model = FakeAgentLLM(), model or FakeAgentLLM.MODEL
         self.runtime = AgentRuntime(fm, self.store, llm=llm, model=model, limits=limits)
         self.graph = build_graph(self.runtime, saver)
         self._locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
@@ -89,33 +93,51 @@ class AgentService:
 
     # ------------------------------------------------------------ public API
     def start(self, problem: str, image_b64: str | None = None, defect_label: str | None = None) -> dict:
+        return _last_view(self.stream_start(problem, image_b64, defect_label))
+
+    def reply(self, sid: str, text: str) -> dict:
+        return _last_view(self.stream_reply(sid, text))
+
+    def stream_start(self, problem: str, image_b64: str | None = None, defect_label: str | None = None
+                     ) -> Iterator[dict]:
+        """Like start(), but yields one event per graph step (for a live timeline); the last event is
+        {"node": "done", "view": <session view>}."""
         try:
             self._take_budget()
         except LimitReached:
-            return {"session_id": None, "status": "limited", "answer": LIMIT_TEXT, "question": None,
-                    "citations": [], "tool_trace": [], "work_order": None, "warnings": [], "dropped": [],
-                    "language": None, "translated_problem": None, "stop_reason": "limited", "fallback": False,
-                    "usage": {}}
+            yield {"node": "done", "view": {
+                "session_id": None, "status": "limited", "answer": LIMIT_TEXT, "question": None, "citations": [],
+                "tool_trace": [], "work_order": None, "warnings": [], "dropped": [], "language": None,
+                "translated_problem": None, "stop_reason": "limited", "fallback": False, "usage": {},
+                "limits": self.limits(), "clarifications": [], "elapsed_ms": 0.0, "problem": problem,
+                "evidence": []}}
+            return
         sid = uuid.uuid4().hex
         with self._lock(sid):
-            self.graph.invoke({"session_id": sid, "problem": problem, "image_b64": image_b64,
-                               "defect_label": defect_label}, self._cfg(sid))
-            return self._view(sid)
+            yield {"node": "session", "session_id": sid}
+            yield from self._run(sid, {"session_id": sid, "problem": problem, "image_b64": image_b64,
+                                       "defect_label": defect_label})
+            yield {"node": "done", "view": self._view(sid)}
 
-    def reply(self, sid: str, text: str) -> dict:
+    def stream_reply(self, sid: str, text: str) -> Iterator[dict]:
         with self._lock(sid):
             pending = self._interrupt(self._snapshot(sid))
             if not pending or pending.get("kind") != "clarify":
                 raise SessionConflict("this session is not waiting for a reply")
             self._take_budget()
-            self.graph.invoke(Command(resume=text), self._cfg(sid))
-            return self._view(sid)
+            yield from self._run(sid, Command(resume=text))
+            yield {"node": "done", "view": self._view(sid)}
 
-    def decide(self, sid: str, approve: bool, confirmed_by: str) -> dict:
-        """The human step. Validated before resuming, so a bad request leaves the session waiting."""
-        name = (confirmed_by or "").strip()
-        if not name or len(name) > 80:
-            raise ToolError("confirmed_by must be a name of 1-80 characters")
+    def _run(self, sid: str, inp) -> Iterator[dict]:
+        for chunk in self.graph.stream(inp, self._cfg(sid), stream_mode="updates"):
+            for node, update in chunk.items():
+                if isinstance(update, dict):
+                    yield {"node": node, **_event(node, update)}
+
+    def decide(self, sid: str, approve: bool, confirmed_by: str | None = None, reason: str | None = None) -> dict:
+        """The human step: a confirm needs a name, a reject needs a reason. Validated before resuming,
+        so a bad request leaves the session waiting."""
+        name, why = validate_decision(approve, confirmed_by, reason)
         with self._lock(sid):
             pending = self._interrupt(self._snapshot(sid))
             if not pending or pending.get("kind") != "decision":
@@ -123,8 +145,14 @@ class AgentService:
             wo = self.store.get(pending["work_order_id"])
             if wo is None or wo.status != "draft":
                 raise SessionConflict(f"work order {pending['work_order_id']} is not a draft")
-            self.graph.invoke(Command(resume={"approve": bool(approve), "confirmed_by": name}), self._cfg(sid))
+            self.graph.invoke(Command(resume={"approve": bool(approve), "confirmed_by": name, "reason": why}),
+                              self._cfg(sid))
             return self._view(sid)
+
+    def limits(self) -> dict:
+        lim = self.runtime.limits
+        return {"llm_calls": lim.llm_calls, "tool_calls": lim.tool_calls, "searches": lim.searches,
+                "clarifications": lim.clarifications, "tokens": lim.tokens}
 
     def get(self, sid: str) -> dict:
         with self._lock(sid):
@@ -167,4 +195,35 @@ class AgentService:
             "fallback": bool(v.get("fallback")),
             "usage": {k: v.get(k, 0) for k in ("llm_calls", "tool_calls", "searches", "clarifications",
                                                "prompt_tokens", "completion_tokens")},
+            "limits": self.limits(), "elapsed_ms": v.get("elapsed_ms", 0.0), "problem": v.get("problem"),
+            "evidence": sorted(({k: e.get(k) for k in ("n", "chunk_id", "citation", "text", "score")}
+                                for e in (v.get("evidence") or {}).values()), key=lambda e: e["n"]),
+            "clarifications": [{"question": q, "answer": a} for q, a in
+                               zip(v.get("questions") or [], v.get("replies") or [])],
         }
+
+
+def _last_view(events: Iterator[dict]) -> dict:
+    view = None
+    for ev in events:
+        if ev["node"] == "done":
+            view = ev["view"]
+    return view
+
+
+def _event(node: str, update: dict) -> dict:
+    """A small, display-ready summary of one graph step (no raw evidence text)."""
+    if node == "intake":
+        return {"language": update.get("language"), "translated": update.get("english"),
+                "blocked": update.get("stop_reason") == "blocked"}
+    if node == "agent":
+        return {"route": update.get("route"), "calls": [p["name"] for p in update.get("pending") or []],
+                "stop_reason": update.get("stop_reason")}
+    if node == "tools":
+        trace = update.get("tool_trace") or []
+        return {"trace": trace[-1] if trace else None, "stop_reason": update.get("stop_reason")}
+    if node == "clarify":
+        return {"question": (update.get("questions") or [None])[-1]}
+    if node in ("finalize", "fallback", "await_decision"):
+        return {"stop_reason": update.get("stop_reason")}
+    return {}

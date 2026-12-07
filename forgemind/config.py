@@ -101,6 +101,8 @@ class Settings:
     agent_max_searches: int = field(default_factory=lambda: _env_int("FM_AGENT_MAX_SEARCHES", 2))
     agent_max_clarifications: int = field(default_factory=lambda: _env_int("FM_AGENT_MAX_CLARIFICATIONS", 2))
     agent_max_tokens: int = field(default_factory=lambda: _env_int("FM_AGENT_MAX_TOKENS", 20000))
+    # scripted demo planner instead of the real LLM (UI checks / screenshots; never calls an API)
+    agent_fake_llm: bool = field(default_factory=lambda: _env_bool("FM_AGENT_FAKE_LLM", False))
 
     # Chunking
     chunk_size: int = field(default_factory=lambda: _env_int("FM_CHUNK_SIZE", 220))  # words

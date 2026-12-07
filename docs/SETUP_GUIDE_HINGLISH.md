@@ -34,6 +34,8 @@ Browser me `http://localhost:8501` khulega. Pucho: *"Conveyor motor is overheati
 
 ✅ Answer citations [1] [2] ke saath aaye to setup complete.
 
+**🛠️ Troubleshoot tab (v2 agent):** problem likho → agent zarurat ho to ek sawaal puchta hai → manuals/logs search karta hai → DRAFT work order banata hai. Confirm ke liye apna naam, Reject ke liye reason dena zaruri hai; uske baad JSON/PDF download. Bina API calls ke UI dekhna ho to `FM_AGENT_FAKE_LLM=1` set karke `streamlit run ui/app.py` chalao (scripted demo planner).
+
 **Problem aaye to:**
 - `GROQ_API_KEY is not set` → `.env` me key check karo, file ka naam `.env` hi ho (`.env.txt` nahi).
 - `Index was built with ... but the app is using ...` → `python scripts/build_index.py` dobara chalao.
@@ -42,7 +44,7 @@ Browser me `http://localhost:8501` khulega. Pucho: *"Conveyor motor is overheati
 ## Step 2: Tests aur evaluation (15 min)
 
 ```bash
-pytest -q                         # 197 tests pass, 1 skip (Qdrant server test) hone chahiye
+pytest -q                         # 211 tests pass, 1 skip (Qdrant server test) hone chahiye
 python eval/run_eval.py           # eval/reports/latest.md me report banegi
 ```
 
