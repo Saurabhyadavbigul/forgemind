@@ -495,6 +495,24 @@ When `FM_PUBLIC_DEMO=true`: `/work_orders` is limited to the current session's t
   - The Windows path with a double space must be quoted in the client JSON config.
 - **Live calls: 0** (`answer_from_manuals` is tested offline); **≤ 5** for the optional manual check.
 
+- **As built, step 6** (2026-12-08). No live LLM calls were made.
+  - **Differences from the plan above:**
+    - The server is `forgemind/mcp_server.py` (`python -m forgemind.mcp_server`), at the owner's request.
+    - The exposed tools are, at the owner's request: `search_manuals` (with the `source_type` and `equipment_type` filters), `lookup_maintenance_logs`, `detect_defect` (label only, no image over MCP), `get_work_order` and `draft_work_order`. `answer_from_manuals` is not exposed: MCP clients bring their own model and cite the passages. `MCP_TOOLS` in the registry matches this list.
+    - Models load **at startup in a background thread** instead of lazily on the first call. The handshake still returns at once (2.4 s with the real models), the first call waits for the warm-up, and the warm-up time is logged to stderr. On this machine a cold start with the bge models on the HDD took 75.6 s.
+    - The test is an **out-of-process stdio** test, not the memory transport: a real Python MCP client starts the server as a subprocess.
+  - **Typed I/O:**
+    - Tool parameters reuse the Pydantic input models' fields (descriptions, bounds, enums), and `run_tool` validates them again.
+    - Outputs are `Annotated[CallToolResult, <OutputModel>]`, which gives an `outputSchema` and validated `structuredContent`, plus a text summary that always carries the citations.
+    - Failures are `isError` results with the tool's message.
+    - Read-only tools are annotated `readOnlyHint`. `draft_work_order` is not read-only.
+  - **Session:** one `ToolContext` per server process, so `[n]` numbers stay stable and a draft can cite only `chunk_id`s returned earlier in the session. Tool calls are serialised.
+  - **stdout:** the SDK points fd 1 at stderr while it serves, and model loading also runs under `redirect_stdout(stderr)`. The test records every stdout line that is not JSON-RPC; a negative check with a deliberate `print` showed that this detection works.
+  - **Demo limit:** `search_manuals`, the only exposed tool with `calls_llm` (translation), takes one unit of the `/ask` daily limiter on a public demo.
+  - **Registered** in this machine's Claude Code (VS Code) with `--scope local`, which writes `~/.claude.json` and nothing in the repo. `claude mcp get forgemind` reported "Connected". Configs for Claude Code and Claude Desktop are in `docs/MCP.md`.
+  - **Real-settings smoke over stdio:** run with the owner's index and models. Handshake 2.4 s, warm-up 75.6 s; the English search returned cited DOE passages. This made 0 LLM calls.
+  - **Not done yet:** the owner's check from the Claude Code chat. Hinglish queries there make one translation call each.
+
 ### Step 7: voice input
 
 - **Files:**

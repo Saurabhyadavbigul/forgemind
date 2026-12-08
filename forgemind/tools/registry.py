@@ -76,7 +76,7 @@ TOOLS: dict[str, Tool] = {t.name: t for t in [
 ]}
 
 AGENT_TOOLS = ("search_manuals", "lookup_maintenance_logs", "detect_defect", "draft_work_order")
-MCP_TOOLS = ("search_manuals", "lookup_maintenance_logs", "answer_from_manuals", "draft_work_order")
+MCP_TOOLS = ("search_manuals", "lookup_maintenance_logs", "detect_defect", "get_work_order", "draft_work_order")
 
 
 def _validation_message(exc: ValidationError) -> str:

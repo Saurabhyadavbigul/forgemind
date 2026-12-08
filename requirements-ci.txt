@@ -18,3 +18,4 @@ onnx>=1.15                # defect-tool tests build tiny models
 qdrant-client>=1.20,<2      # optional vector backend (FM_VECTOR_BACKEND=qdrant); tests use in-memory mode
 langgraph>=1.2.25,<2       # v2 agent graph
 langgraph-checkpoint-sqlite>=3.1,<4   # agent sessions persisted between requests
+mcp>=2.3,<3                 # MCP server (forgemind/mcp_server.py, MCPServer API of SDK v2)

@@ -88,6 +88,10 @@ No API key? Without `GROQ_API_KEY` the app runs everything with an offline extra
 | POST | `/feedback` | Thumbs up/down for a `request_id` |
 | GET | `/metrics` | p50/p95 latency, cache hit rate, cost, model mix |
 
+### MCP server (v2)
+
+`python -m forgemind.mcp_server` serves the maintenance tools over stdio to MCP clients such as Claude Code and Claude Desktop: `search_manuals`, `lookup_maintenance_logs`, `detect_defect`, `get_work_order` and `draft_work_order` (drafts only; a person confirms them in the UI or API). Setup, client configs and examples are in [docs/MCP.md](docs/MCP.md).
+
 ## Project structure
 
 ```
@@ -98,7 +102,10 @@ forgemind/
   agent/         pipeline, router, answer cache, guardrails, demo limits, defect tool
   observability/ SQLite request tracker
   api/           FastAPI service
-ui/              Streamlit chat + live metrics + evaluation tabs
+  tools/         v2 typed tools (search, logs, defect, work orders) shared by agent, API and MCP
+  agent_graph/   v2 LangGraph troubleshooting agent and session service
+  mcp_server.py  v2 MCP server (stdio) over the tools
+ui/              Streamlit chat + live metrics + evaluation + troubleshoot (agent) tabs
 eval/            golden sets, evaluation and ablation runner, CI thresholds, committed results
 scripts/         manual downloader, index builder, synthetic log generator, ONNX export helper
 ```
